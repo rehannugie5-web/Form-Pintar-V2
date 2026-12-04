@@ -285,12 +285,14 @@ web = WebView(this).apply {
                 setStatus("Halaman bukan Google Form.")
             }
         }
+            } 
     }
-        status = TextView(this).apply {
-            setPadding(dp(12), dp(6), dp(12), dp(2))
-            text = "Buka Google Form terlebih dahulu."
-            setTextColor(Color.DKGRAY)
-        }
+
+    status = TextView(this).apply {
+        setPadding(dp(12), dp(6), dp(12), dp(2))
+        text = "Buka Google Form terlebih dahulu."
+        setTextColor(Color.DKGRAY)
+    }
 
         solveBtn = Button(this).apply {
             text = "Jawab dengan AI"
