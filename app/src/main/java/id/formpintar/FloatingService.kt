@@ -17,6 +17,7 @@ class FloatingService : Service() {
 
     private lateinit var windowManager: WindowManager
     private var floatingView: TextView? = null
+    private var floatingChat: FloatingChat? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -95,37 +96,42 @@ class FloatingService : Service() {
                     true
                 }
 
-                MotionEvent.ACTION_UP -> {
-                    if (!moved) {
-                        val intent = Intent(
-                            this,
-                            MainActivity::class.java
-                        ).apply {
-                            flags =
-                                Intent.FLAG_ACTIVITY_NEW_TASK or
-                                Intent.FLAG_ACTIVITY_SINGLE_TOP
-                        }
-
-                        startActivity(intent)
-                    }
-                    true
-                }
-
-                else -> false
+                
+MotionEvent.ACTION_UP -> {
+    if (!moved) {
+        if (Build.VERSION.SDK_INT < 23 ||
+            android.provider.Settings.canDrawOverlays(this)
+        ) {
+            if (floatingChat == null) {
+                floatingChat = FloatingChat(this)
             }
+            floatingChat?.show()
         }
+        true
+      }
+   
+     else -> false
+      
+    }
+}
 
         floatingView = button
 
         windowManager.addView(button, params)
     }
 
-    override fun onDestroy() {
-        floatingView?.let {
-            windowManager.removeView(it)
-        }
-        floatingView = null
-        super.onDestroy()
+    
+override fun onDestroy() {
+    floatingChat?.dismiss()
+    floatingChat = null
+
+    floatingView?.let {
+        windowManager.removeView(it)
     }
+
+    floatingView = null
+    super.onDestroy()
+}
+
 }
 
