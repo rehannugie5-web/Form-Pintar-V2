@@ -19,6 +19,10 @@ import org.json.JSONTokener
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.concurrent.thread
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+
 
 class MainActivity : Activity() {
 
@@ -41,10 +45,55 @@ class MainActivity : Activity() {
         (n * resources.displayMetrics.density).toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        buildUi()
-        handleIntent(intent)
+    super.onCreate()
+    buildUi()
+    handleIntent(intent)
+    checkOverlayPermission()
     }
+
+    
+private fun checkOverlayPermission() {
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+        !Settings.canDrawOverlays(this)
+    ) {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:$packageName")
+        )
+
+        startActivityForResult(intent, 1001)
+
+    } else {
+        startFloatingService()
+    }
+}
+
+private fun startFloatingService() {
+    val intent = Intent(
+        this,
+        FloatingService::class.java
+    )
+
+    startService(intent)
+}
+
+override fun onActivityResult(
+    requestCode: Int,
+    resultCode: Int,
+    data: Intent?
+) {
+    super.onActivityResult(requestCode, resultCode, data)
+
+    if (requestCode == 1001) {
+        if (Settings.canDrawOverlays(this)) {
+            startFloatingService()
+        } else {
+            setStatus("Izin Floating Button belum diberikan.", true)
+        }
+    }
+}
+
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
