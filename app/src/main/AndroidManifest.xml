@@ -20,8 +20,7 @@
 
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Menampilkan tombol asisten mengambang yang dapat dipindahkan pengguna." />
-
+                android:value="Floating assistant button" />
         </service>
 
         <activity
@@ -39,8 +38,13 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="docs.google.com" android:pathPrefix="/forms" />
-                <data android:scheme="https" android:host="forms.gle" />
+                <data
+                    android:scheme="https"
+                    android:host="docs.google.com"
+                    android:pathPrefix="/forms" />
+                <data
+                    android:scheme="https"
+                    android:host="forms.gle" />
             </intent-filter>
 
             <intent-filter>
