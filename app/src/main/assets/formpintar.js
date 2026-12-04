@@ -31,12 +31,73 @@
         const label =
             parent.getAttribute("aria-label") ||
             parent.getAttribute("data-value") ||
-            parent.getAttribute("data-answer-value") ||
             parent.innerText ||
             parent.textContent ||
             "";
 
         return String(label).replace(/\s+/g, " ").trim();
+    }
+
+    function press(node) {
+        if (!node) return;
+
+        node.dispatchEvent(new MouseEvent("mousedown", {
+            bubbles: true,
+            cancelable: true,
+            view: window
+        }));
+
+        node.dispatchEvent(new MouseEvent("mouseup", {
+            bubbles: true,
+            cancelable: true,
+            view: window
+        }));
+
+        node.dispatchEvent(new MouseEvent("click", {
+            bubbles: true,
+            cancelable: true,
+            view: window
+        }));
+    }
+
+    function readDropdownOptions(listbox) {
+        const wasOpen =
+            listbox.getAttribute("aria-expanded") === "true";
+
+        if (!wasOpen) {
+            press(listbox);
+        }
+
+        const options = [
+            ...document.querySelectorAll('[role="option"]')
+        ].map(node => ({
+            node,
+            label: getLabel(node)
+        })).filter(item =>
+            item.label &&
+            norm(item.label) !== norm(OTHER)
+        );
+
+        const unique = [];
+
+        options.forEach(item => {
+            if (!unique.some(
+                existing =>
+                    norm(existing.label) === norm(item.label)
+            )) {
+                unique.push(item);
+            }
+        });
+
+        if (!wasOpen) {
+            document.dispatchEvent(new KeyboardEvent("keydown", {
+                key: "Escape",
+                bubbles: true,
+                cancelable: true
+            }));
+        }
+
+        return unique.map(item => item.label);
     }
 
     function scan() {
@@ -123,16 +184,24 @@
                 });
 
             } else if (listbox) {
-                q = {
-                    type: "dropdown",
-                    options: []
-                };
+                const options = readDropdownOptions(listbox);
 
-                registry.set(id, {
-                    type: "dropdown",
-                    el,
-                    listbox
-                });
+                if (options.length > 0) {
+                    q = {
+                        type: "dropdown",
+                        options
+                    };
+
+                    registry.set(id, {
+                        type: "dropdown",
+                        listbox
+                    });
+                } else {
+                    q = {
+                        type: "unsupported",
+                        note: "Pilihan dropdown tidak berhasil dibaca"
+                    };
+                }
 
             } else if (textEl) {
                 q = { type: "text" };
@@ -157,28 +226,6 @@
         });
 
         return out;
-    }
-
-    function press(node) {
-        if (!node) return;
-
-        node.dispatchEvent(new MouseEvent("mousedown", {
-            bubbles: true,
-            cancelable: true,
-            view: window
-        }));
-
-        node.dispatchEvent(new MouseEvent("mouseup", {
-            bubbles: true,
-            cancelable: true,
-            view: window
-        }));
-
-        node.dispatchEvent(new MouseEvent("click", {
-            bubbles: true,
-            cancelable: true,
-            view: window
-        }));
     }
 
     function setText(input, value) {
@@ -232,7 +279,6 @@
                 (label.includes(wanted) || wanted.includes(label));
         });
 
-        // Hindari memilih jika ada beberapa opsi yang mirip.
         return partial.length === 1 ? partial[0] : null;
     }
 
@@ -245,6 +291,8 @@
         }
 
         for (const a of answers) {
+            if (!a || a.id == null) continue;
+
             const q = registry.get(Number(a.id));
 
             if (!q || a.answer == null || a.answer === "") {
@@ -300,7 +348,7 @@
                 } else if (q.type === "dropdown") {
                     press(q.listbox);
 
-                    await sleep(400);
+                    await sleep(500);
 
                     const options = [
                         ...document.querySelectorAll('[role="option"]')
@@ -333,30 +381,33 @@
         return { done, failed };
     }
 
+    function notify(result) {
+        if (
+            window.AndroidBridge &&
+            typeof AndroidBridge.onFilled === "function"
+        ) {
+            AndroidBridge.onFilled(
+                result.done,
+                result.failed
+            );
+        }
+    }
+
     window.FormPintar = {
         scan: function () {
             return JSON.stringify(scan());
         },
 
         fill: function (answers) {
-            fill(answers).then(result => {
-                if (
-                    window.AndroidBridge &&
-                    typeof AndroidBridge.onFilled === "function"
-                ) {
-                    AndroidBridge.onFilled(
-                        result.done,
-                        result.failed
-                    );
-                }
-            }).catch(() => {
-                if (
-                    window.AndroidBridge &&
-                    typeof AndroidBridge.onFilled === "function"
-                ) {
-                    AndroidBridge.onFilled(0, 1);
-                }
-            });
+            fill(answers)
+                .then(notify)
+                .catch(() => {
+                    notify({
+                        done: 0,
+                        failed: 1
+                    });
+                });
         }
     };
 })();
+        
