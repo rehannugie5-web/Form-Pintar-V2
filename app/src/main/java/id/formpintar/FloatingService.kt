@@ -1,6 +1,10 @@
 
 package id.formpintar
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.graphics.Color
@@ -22,18 +26,84 @@ class FloatingService : Service() {
     private var floatingView: TextView? = null
     private var floatingChat: FloatingChat? = null
 
+    companion object {
+        private const val CHANNEL_ID = "formpintar_service"
+        private const val NOTIFICATION_ID = 1001
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
+        createNotificationChannel()
+        startForeground(
+            NOTIFICATION_ID,
+            createNotification()
+        )
 
         windowManager = getSystemService(WINDOW_SERVICE)
             as WindowManager
 
-        createFloatingButton()
+        if (Build.VERSION.SDK_INT < 23 ||
+            Settings.canDrawOverlays(this)
+        ) {
+            createFloatingButton()
+        } else {
+            stopSelf()
+        }
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Form Pintar",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Menjalankan tombol asisten Form Pintar"
+            }
+
+            val manager = getSystemService(
+                NotificationManager::class.java
+            )
+
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    private fun createNotification(): Notification {
+        val openApp = Intent(this, MainActivity::class.java)
+
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            0,
+            openApp,
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                PendingIntent.FLAG_IMMUTABLE
+        )
+
+        return if (Build.VERSION.SDK_INT >= 26) {
+            Notification.Builder(this, CHANNEL_ID)
+                .setContentTitle("Form Pintar aktif")
+                .setContentText("Tombol FP siap digunakan")
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentIntent(pendingIntent)
+                .setOngoing(true)
+                .build()
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+                .setContentTitle("Form Pintar aktif")
+                .setContentText("Tombol FP siap digunakan")
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentIntent(pendingIntent)
+                .setOngoing(true)
+                .build()
+        }
     }
 
     private fun createFloatingButton() {
+        if (floatingView != null) return
 
         val button = TextView(this).apply {
             text = "FP"
@@ -77,9 +147,7 @@ class FloatingService : Service() {
         var moved = false
 
         button.setOnTouchListener { _, event ->
-
             when (event.action) {
-
                 MotionEvent.ACTION_DOWN -> {
                     startX = params.x
                     startY = params.y
@@ -104,23 +172,16 @@ class FloatingService : Service() {
                         button,
                         params
                     )
-
                     true
                 }
 
                 MotionEvent.ACTION_UP -> {
                     if (!moved) {
-                        if (Build.VERSION.SDK_INT < 23 ||
-                            Settings.canDrawOverlays(this)
-                        ) {
-                            if (floatingChat == null) {
-                                floatingChat = FloatingChat(this)
-                            }
-
-                            floatingChat?.show()
+                        if (floatingChat == null) {
+                            floatingChat = FloatingChat(this)
                         }
+                        floatingChat?.show()
                     }
-
                     true
                 }
 
