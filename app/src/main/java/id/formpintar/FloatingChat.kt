@@ -22,9 +22,9 @@ class FloatingChat(private val context: Context) {
     private var chatView: LinearLayout? = null
     private var messagesView: TextView? = null
     private var input: EditText? = null
-    private var params: WindowManager.LayoutParams? = null
+    private var sendButton: Button? = null
 
-    private val history = JSONArray()
+    private val history = mutableListOf<Pair<String, String>>()
 
     private val prefs = context.getSharedPreferences(
         "formpintar",
@@ -85,7 +85,7 @@ class FloatingChat(private val context: Context) {
             setSingleLine()
         }
 
-        val send = Button(context).apply {
+        sendButton = Button(context).apply {
             text = "Kirim"
             setOnClickListener { sendMessage() }
         }
@@ -102,13 +102,12 @@ class FloatingChat(private val context: Context) {
         )
 
         root.addView(input)
-
-        root.addView(send)
+        root.addView(sendButton)
 
         val screenWidth =
             context.resources.displayMetrics.widthPixels
 
-        params = WindowManager.LayoutParams(
+        val params = WindowManager.LayoutParams(
             minOf(dp(340), screenWidth - dp(24)),
             dp(440),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -131,94 +130,293 @@ class FloatingChat(private val context: Context) {
 
         if (question.isEmpty()) return
 
-        val key = prefs.getString("openai_key", "") ?: ""
+        val provider = prefs.getString(
+            "provider", "openai"
+        ) ?: "openai"
+
+        val keyName = when (provider) {
+            "gemini" -> "gemini_key"
+            "claude" -> "claude_key"
+            else -> "openai_key"
+        }
+
+        val key = prefs.getString(keyName, "") ?: ""
 
         if (key.isBlank()) {
-            addMessage("Masukkan OpenAI API Key melalui Atur AI.")
+            addMessage("Masukkan API Key $provider melalui Atur AI.")
             return
         }
 
         input?.setText("")
+        sendButton?.isEnabled = false
+
         addMessage("Kamu: $question")
         addMessage("AI sedang berpikir...")
 
-        history.put(
-            JSONObject()
-                .put("role", "user")
-                .put("content", question)
-        )
+        val model = prefs.getString("model", "") ?: ""
+        val ctx = prefs.getString("ctx", "") ?: ""
 
-        val model = prefs.getString("model", "")
-            .takeUnless { it.isNullOrBlank() }
-            ?: "gpt-4o-mini"
-
-        val body = JSONObject()
-            .put("model", model)
-            .put("max_tokens", 1500)
-            .put("messages", history)
+        history.add("user" to question)
 
         thread {
             try {
-                val connection =
-                    URL("https://api.openai.com/v1/chat/completions")
-                        .openConnection() as HttpURLConnection
-
-                connection.requestMethod = "POST"
-                connection.connectTimeout = 20000
-                connection.readTimeout = 60000
-                connection.doOutput = true
-
-                connection.setRequestProperty(
-                    "Content-Type", "application/json"
-                )
-
-                connection.setRequestProperty(
-                    "Authorization", "Bearer $key"
-                )
-
-                connection.outputStream.use {
-                    it.write(body.toString().toByteArray())
+                val answer = when (provider) {
+                    "gemini" -> callGemini(key, model, ctx)
+                    "claude" -> callClaude(key, model, ctx)
+                    else -> callOpenAI(key, model, ctx)
                 }
 
-                val code = connection.responseCode
-
-                val response = (
-                    if (code in 200..299)
-                        connection.inputStream
-                    else
-                        connection.errorStream
-                ).bufferedReader().use { it.readText() }
-
-                connection.disconnect()
-
-                if (code !in 200..299) {
-                    throw Exception("API Error $code: ${response.take(200)}")
-                }
-
-                val answer = JSONObject(response)
-                    .getJSONArray("choices")
-                    .getJSONObject(0)
-                    .getJSONObject("message")
-                    .getString("content")
-
-                history.put(
-                    JSONObject()
-                        .put("role", "assistant")
-                        .put("content", answer)
-                )
+                history.add("assistant" to answer)
 
                 context.mainExecutor.execute {
                     addMessage("AI: $answer")
+                    sendButton?.isEnabled = true
                 }
 
             } catch (e: Exception) {
+                history.removeLastOrNull()
+
                 context.mainExecutor.execute {
                     addMessage(
                         "Gagal: ${e.message ?: "Koneksi bermasalah"}"
                     )
+                    sendButton?.isEnabled = true
                 }
             }
         }
+    }
+
+    private fun makePrompt(ctx: String): String {
+        val prompt = StringBuilder()
+
+        if (ctx.isNotBlank()) {
+            prompt.append("Konteks:\n")
+            prompt.append(ctx)
+            prompt.append("\n\n")
+        }
+
+        prompt.append(
+            "Kamu adalah asisten AI Form Pintar. " +
+            "Jawab dengan jelas dan gunakan bahasa Indonesia " +
+            "kecuali pengguna meminta bahasa lain."
+        )
+
+        return prompt.toString()
+    }
+
+    // OPENAI
+
+    private fun callOpenAI(
+        key: String,
+        model: String,
+        ctx: String
+    ): String {
+
+        val messages = JSONArray()
+
+        messages.put(
+            JSONObject()
+                .put("role", "system")
+                .put("content", makePrompt(ctx))
+        )
+
+        history.forEach { (role, content) ->
+            messages.put(
+                JSONObject()
+                    .put("role", role)
+                    .put("content", content)
+            )
+        }
+
+        val body = JSONObject()
+            .put(
+                "model",
+                model.ifBlank { "gpt-4o-mini" }
+            )
+            .put("max_tokens", 2000)
+            .put("messages", messages)
+
+        val response = request(
+            "https://api.openai.com/v1/chat/completions",
+            key,
+            body,
+            "Bearer"
+        )
+
+        return JSONObject(response)
+            .getJSONArray("choices")
+            .getJSONObject(0)
+            .getJSONObject("message")
+            .getString("content")
+    }
+
+    // GEMINI
+
+    private fun callGemini(
+        key: String,
+        model: String,
+        ctx: String
+    ): String {
+
+        val contents = JSONArray()
+
+        history.forEach { (role, content) ->
+            contents.put(
+                JSONObject()
+                    .put(
+                        "role",
+                        if (role == "assistant") "model" else "user"
+                    )
+                    .put(
+                        "parts",
+                        JSONArray().put(
+                            JSONObject().put("text", content)
+                        )
+                    )
+            )
+        }
+
+        val body = JSONObject()
+            .put(
+                "systemInstruction",
+                JSONObject().put(
+                    "parts",
+                    JSONArray().put(
+                        JSONObject().put("text", makePrompt(ctx))
+                    )
+                )
+            )
+            .put("contents", contents)
+            .put(
+                "generationConfig",
+                JSONObject().put("maxOutputTokens", 2000)
+            )
+
+        val selectedModel = model.ifBlank {
+            "gemini-2.5-flash"
+        }
+
+        val response = request(
+            "https://generativelanguage.googleapis.com/v1beta/models/" +
+                selectedModel +
+                ":generateContent?key=" + key,
+            "",
+            body,
+            ""
+        )
+
+        return JSONObject(response)
+            .getJSONArray("candidates")
+            .getJSONObject(0)
+            .getJSONObject("content")
+            .getJSONArray("parts")
+            .getJSONObject(0)
+            .getString("text")
+    }
+
+    // CLAUDE
+
+    private fun callClaude(
+        key: String,
+        model: String,
+        ctx: String
+    ): String {
+
+        val messages = JSONArray()
+
+        history.forEach { (role, content) ->
+            messages.put(
+                JSONObject()
+                    .put("role", role)
+                    .put("content", content)
+            )
+        }
+
+        val body = JSONObject()
+            .put(
+                "model",
+                model.ifBlank {
+                    "claude-sonnet-4-5-20250929"
+                }
+            )
+            .put("max_tokens", 2000)
+            .put("system", makePrompt(ctx))
+            .put("messages", messages)
+
+        val response = request(
+            "https://api.anthropic.com/v1/messages",
+            key,
+            body,
+            "Claude"
+        )
+
+        return JSONObject(response)
+            .getJSONArray("content")
+            .getJSONObject(0)
+            .getString("text")
+    }
+
+    // HTTP REQUEST
+
+    private fun request(
+        url: String,
+        key: String,
+        body: JSONObject,
+        authType: String
+    ): String {
+
+        val connection =
+            URL(url).openConnection() as HttpURLConnection
+
+        connection.requestMethod = "POST"
+        connection.connectTimeout = 20000
+        connection.readTimeout = 90000
+        connection.doOutput = true
+
+        connection.setRequestProperty(
+            "Content-Type", "application/json"
+        )
+
+        when (authType) {
+            "Bearer" ->
+                connection.setRequestProperty(
+                    "Authorization", "Bearer $key"
+                )
+
+            "Claude" -> {
+                connection.setRequestProperty(
+                    "x-api-key", key
+                )
+                connection.setRequestProperty(
+                    "anthropic-version", "2023-06-01"
+                )
+            }
+        }
+
+        connection.outputStream.use {
+            it.write(body.toString().toByteArray())
+        }
+
+        val code = connection.responseCode
+
+        val response = (
+            if (code in 200..299)
+                connection.inputStream
+            else
+                connection.errorStream
+        ).bufferedReader().use {
+            it.readText()
+        }
+
+        connection.disconnect()
+
+        if (code !in 200..299) {
+            throw Exception(
+                "API Error $code: ${response.take(300)}"
+            )
+        }
+
+        return response
     }
 
     fun dismiss() {
@@ -232,6 +430,6 @@ class FloatingChat(private val context: Context) {
         chatView = null
         messagesView = null
         input = null
-        params = null
+        sendButton = null
     }
 }
