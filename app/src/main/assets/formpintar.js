@@ -295,9 +295,15 @@
 
             const q = registry.get(Number(a.id));
 
-            if (!q || a.answer == null || a.answer === "") {
-                continue;
-            }
+            if (!q) {
+    failed++;
+    continue;
+}
+
+if (a.answer == null || a.answer === "") {
+    failed++;
+    continue;
+}
 
             try {
                 if (q.type === "text") {
@@ -348,7 +354,7 @@
                 } else if (q.type === "dropdown") {
                     press(q.listbox);
 
-                    await sleep(500);
+                    await sleep(800);
 
                     const options = [
                         ...document.querySelectorAll('[role="option"]')
