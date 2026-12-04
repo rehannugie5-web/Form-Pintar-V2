@@ -51,7 +51,7 @@ class FloatingService : Service() {
         showFloating()
     }
 
-    private fun dp(value: Int) =
+    private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
 
     private fun rounded(color: Int, radius: Int = 9) =
@@ -67,16 +67,20 @@ class FloatingService : Service() {
                 "Form Pintar",
                 NotificationManager.IMPORTANCE_LOW
             )
+
             getSystemService(NotificationManager::class.java)
                 .createNotificationChannel(channel)
         }
 
-        val notification = if (Build.VERSION.SDK_INT >= 26) {
+        val builder = if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(this, channelId)
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
-        }.setContentTitle("Form Pintar aktif")
+        }
+
+        val notification = builder
+            .setContentTitle("Form Pintar aktif")
             .setContentText("Floating UI sedang berjalan")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setOngoing(true)
@@ -104,11 +108,13 @@ class FloatingService : Service() {
             setImageResource(R.drawable.formpintar_logo)
             scaleType = ImageView.ScaleType.FIT_CENTER
             setPadding(dp(5), dp(5), dp(5), dp(5))
+
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(darkPurple)
                 setStroke(dp(2), purple)
             }
+
             clipToOutline = true
         }
 
@@ -126,7 +132,9 @@ class FloatingService : Service() {
         }
 
         params = WindowManager.LayoutParams(
-            -2, -2, type,
+            -2,
+            -2,
+            type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
@@ -157,7 +165,9 @@ class FloatingService : Service() {
                     val dx = (event.rawX - touchX).toInt()
                     val dy = (event.rawY - touchY).toInt()
 
-                    if (abs(dx) > dp(5) || abs(dy) > dp(5)) moved = true
+                    if (abs(dx) > dp(5) || abs(dy) > dp(5)) {
+                        moved = true
+                    }
 
                     if (moved) {
                         params.x = startX + dx
@@ -186,10 +196,14 @@ class FloatingService : Service() {
 
     private fun toggleMenu() {
         expanded = !expanded
-        if (expanded) showMenu() else {
+
+        if (expanded) {
+            showMenu()
+        } else {
             closePanel()
             removeMenu()
         }
+
         update()
     }
 
@@ -200,30 +214,40 @@ class FloatingService : Service() {
         column.background = rounded(bg, 14)
         column.setPadding(dp(5), dp(5), dp(5), dp(5))
 
-        listOf("Setting", "AI Chat", "Calculator", "Translate", "Area", "Layanan")
-            .forEach { name ->
-                val item = TextView(this).apply {
-                    text = name
-                    textSize = 12f
-                    gravity = Gravity.CENTER
-                    setTextColor(white)
-                    background = rounded(buttonBg)
-                    setPadding(dp(7), dp(12), dp(7), dp(12))
-                    setOnClickListener { selectMenu(name) }
-                }
+        listOf(
+            "Setting",
+            "AI Chat",
+            "Calculator",
+            "Translate",
+            "Area",
+            "Layanan"
+        ).forEach { name ->
 
-                column.addView(
-                    item,
-                    LinearLayout.LayoutParams(dp(112), dp(42)).apply {
-                        topMargin = dp(4)
-                    }
-                )
+            val item = TextView(this).apply {
+                text = name
+                textSize = 12f
+                gravity = Gravity.CENTER
+                setTextColor(white)
+                background = rounded(buttonBg)
+                setPadding(dp(7), dp(12), dp(7), dp(12))
+                setOnClickListener { selectMenu(name) }
             }
+
+            column.addView(
+                item,
+                LinearLayout.LayoutParams(dp(112), dp(42)).apply {
+                    topMargin = dp(4)
+                }
+            )
+        }
     }
 
     private fun removeMenu() {
         menu?.let {
-            if (it.childCount > 1) it.removeViews(1, it.childCount - 1)
+            if (it.childCount > 1) {
+                it.removeViews(1, it.childCount - 1)
+            }
+
             it.background = null
             it.setPadding(0, 0, 0, 0)
         }
@@ -258,13 +282,24 @@ class FloatingService : Service() {
             setOnClickListener { closePanel() }
         }
 
-        header.addView(title, LinearLayout.LayoutParams(0, dp(38), 1f))
-        header.addView(close, LinearLayout.LayoutParams(dp(34), dp(34)))
+        header.addView(
+            title,
+            LinearLayout.LayoutParams(0, dp(38), 1f)
+        )
+
+        header.addView(
+            close,
+            LinearLayout.LayoutParams(dp(34), dp(34))
+        )
+
         content.addView(header)
 
-        content.addView(View(this).apply {
-            setBackgroundColor(Color.rgb(75, 65, 95))
-        }, LinearLayout.LayoutParams(-1, dp(1)))
+        content.addView(
+            View(this).apply {
+                setBackgroundColor(Color.rgb(75, 65, 95))
+            },
+            LinearLayout.LayoutParams(-1, dp(1))
+        )
 
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -280,7 +315,9 @@ class FloatingService : Service() {
         }
 
         content.addView(
-            ScrollView(this).apply { addView(body) },
+            ScrollView(this).apply {
+                addView(body)
+            },
             LinearLayout.LayoutParams(-1, dp(420))
         )
 
@@ -343,6 +380,7 @@ class FloatingService : Service() {
         addText(parent, "Pengaturan Form Pintar", 14f, purple)
         addText(parent, "Pilih penyedia AI:")
         addProviderSpinner(parent)
+
         addText(
             parent,
             "API Key dan model diatur melalui halaman utama aplikasi.",
@@ -353,6 +391,7 @@ class FloatingService : Service() {
 
     private fun addProviderSpinner(parent: LinearLayout) {
         val spinner = Spinner(this)
+
         spinner.adapter = ArrayAdapter(
             this,
             android.R.layout.simple_spinner_dropdown_item,
@@ -369,17 +408,27 @@ class FloatingService : Service() {
 
         spinner.onItemSelectedListener =
             object : AdapterView.OnItemSelectedListener {
+
                 override fun onItemSelected(
                     parentView: AdapterView<*>?,
                     view: View?,
                     position: Int,
                     id: Long
                 ) {
-                    val provider = listOf("openai", "gemini", "claude")[position]
-                    prefs.edit().putString("provider", provider).apply()
+                    val provider = listOf(
+                        "openai",
+                        "gemini",
+                        "claude"
+                    )[position]
+
+                    prefs.edit()
+                        .putString("provider", provider)
+                        .apply()
                 }
 
-                override fun onNothingSelected(parentView: AdapterView<*>?) {}
+                override fun onNothingSelected(
+                    parentView: AdapterView<*>?
+                ) {}
             }
 
         parent.addView(spinner)
@@ -387,7 +436,9 @@ class FloatingService : Service() {
 
     private fun buildChat(parent: LinearLayout) {
         addText(parent, "Asisten AI Form Pintar siap membantu.")
-        addButton(parent, "Buka AI Chat") { openChat() }
+        addButton(parent, "Buka AI Chat") {
+            openChat()
+        }
     }
 
     private fun buildCalculator(parent: LinearLayout) {
@@ -415,6 +466,7 @@ class FloatingService : Service() {
         addButton(parent, "Hitung Penjumlahan") {
             val a = first.text.toString().toDoubleOrNull()
             val b = second.text.toString().toDoubleOrNull()
+
             result.text = if (a != null && b != null) {
                 "Hasil: ${a + b}"
             } else {
@@ -427,16 +479,31 @@ class FloatingService : Service() {
 
     private fun buildTranslate(parent: LinearLayout) {
         addText(parent, "Translate", 14f, purple)
-        addText(parent, "Fitur penerjemah akan dihubungkan pada tahap berikutnya.", 12f, gray)
+        addText(
+            parent,
+            "Fitur penerjemah akan dihubungkan pada tahap berikutnya.",
+            12f,
+            gray
+        )
     }
 
     private fun buildArea(parent: LinearLayout) {
         addText(parent, "Area", 14f, purple)
-        addText(parent, "Pemilihan area layar memerlukan integrasi tambahan.", 12f, gray)
+        addText(
+            parent,
+            "Pemilihan area layar memerlukan integrasi tambahan.",
+            12f,
+            gray
+        )
     }
 
     private fun buildServices(parent: LinearLayout) {
-        addText(parent, "Aktifkan layanan yang ingin digunakan.", 12f, gray)
+        addText(
+            parent,
+            "Aktifkan layanan yang ingin digunakan.",
+            12f,
+            gray
+        )
 
         listOf(
             "Jawab Otomatis" to "service_answer",
@@ -469,9 +536,13 @@ class FloatingService : Service() {
                 } catch (_: Exception) {
                     ""
                 }
-                showMessage("Hasil Pembacaan", content.ifBlank {
-                    "Tidak ada teks yang ditemukan."
-                })
+
+                showMessage(
+                    "Hasil Pembacaan",
+                    content.ifBlank {
+                        "Tidak ada teks yang ditemukan."
+                    }
+                )
             }
         }
 
@@ -480,23 +551,36 @@ class FloatingService : Service() {
         }
 
         status = label(
-            if (running) "Status: Berjalan" else "Status: Berhenti",
+            if (running) {
+                "Status: Sesi aktif"
+            } else {
+                "Status: Sesi berhenti"
+            },
             12f,
             gray
         )
+
         parent.addView(status)
 
         addButton(parent, "START") {
             running = true
-            status?.text = "Status: Berjalan"
-            toast("Status layanan diaktifkan.")
+            status?.text = "Status: Sesi aktif"
+            toast("Sesi Form Pintar diaktifkan.")
         }
 
         addButton(parent, "STOP") {
             running = false
-            status?.text = "Status: Berhenti"
-            toast("Status layanan dihentikan.")
+            status?.text = "Status: Sesi berhenti"
+            toast("Sesi Form Pintar dihentikan.")
         }
+
+        addText(
+            parent,
+            "Catatan: START/STOP saat ini mengatur status sesi. " +
+                "Pengisian jawaban otomatis belum diaktifkan.",
+            10f,
+            gray
+        )
     }
 
     private fun addServiceSwitch(
@@ -515,12 +599,17 @@ class FloatingService : Service() {
             LinearLayout.LayoutParams(0, dp(42), 1f)
         )
 
-        row.addView(Switch(this).apply {
-            isChecked = prefs.getBoolean(key, false)
-            setOnCheckedChangeListener { _, checked ->
-                prefs.edit().putBoolean(key, checked).apply()
+        row.addView(
+            Switch(this).apply {
+                isChecked = prefs.getBoolean(key, false)
+
+                setOnCheckedChangeListener { _, checked ->
+                    prefs.edit()
+                        .putBoolean(key, checked)
+                        .apply()
+                }
             }
-        })
+        )
 
         parent.addView(row)
     }
@@ -537,6 +626,7 @@ class FloatingService : Service() {
         }
 
         val data = FormAccessibilityService.latestPageData
+
         if (data.isBlank()) {
             toast("Data halaman masih kosong.")
             return
@@ -547,15 +637,22 @@ class FloatingService : Service() {
 
         thread {
             try {
-                val result = AiAnswerEngine.analyze(this@FloatingService, data)
+                val result = AiAnswerEngine.analyze(
+                    this@FloatingService,
+                    data
+                )
 
                 handler.post {
                     analyzing = false
-                    if (root != null) showAnalysisResult(result)
+
+                    if (root != null) {
+                        showAnalysisResult(result)
+                    }
                 }
             } catch (e: Exception) {
                 handler.post {
                     analyzing = false
+
                     if (root != null) {
                         showMessage(
                             "Analisis Gagal",
@@ -577,16 +674,32 @@ class FloatingService : Service() {
                 val item = answers.optJSONObject(i) ?: continue
 
                 output.append("Pertanyaan ${i + 1}\n")
-                output.append(item.optString("question", "Tidak terbaca"))
+                output.append(
+                    item.optString("question", "Tidak terbaca")
+                )
+
                 output.append("\n\nJawaban:\n")
-                output.append(item.optString("answer", "Belum tersedia"))
+                output.append(
+                    item.optString("answer", "Belum tersedia")
+                )
 
                 val control = item.optString("control", "")
+
                 if (control.isNotBlank()) {
                     output.append("\n\nPilihan: $control")
                 }
 
+                val confidence = item.optString(
+                    "confidence",
+                    "low"
+                )
+
+                output.append(
+                    "\nTingkat keyakinan AI: ${confidence.uppercase()}"
+                )
+
                 val reason = item.optString("reason", "")
+
                 if (reason.isNotBlank()) {
                     output.append("\nAlasan: $reason")
                 }
@@ -596,12 +709,19 @@ class FloatingService : Service() {
         }
 
         if (notes.isNotBlank()) {
-            output.append("\nCatatan AI:\n$notes")
+            output.append("\nCatatan AI:\n")
+            output.append(notes)
         }
+
+        output.append(
+            "\n\nPeriksa kembali jawaban sebelum menggunakannya."
+        )
 
         showMessage(
             "Hasil Analisis AI",
-            output.toString().ifBlank { "AI belum menemukan jawaban." }
+            output.toString().ifBlank {
+                "AI belum menemukan jawaban."
+            }
         )
     }
 
@@ -614,11 +734,18 @@ class FloatingService : Service() {
     }
 
     private fun toast(message: String) {
-        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        Toast.makeText(
+            this,
+            message,
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     private fun closePanel() {
-        panel?.let { root?.removeView(it) }
+        panel?.let {
+            root?.removeView(it)
+        }
+
         panel = null
         status = null
 
@@ -634,6 +761,7 @@ class FloatingService : Service() {
     private fun update() {
         root?.let {
             it.requestLayout()
+
             try {
                 wm.updateViewLayout(it, params)
             } catch (_: Exception) {
@@ -642,7 +770,9 @@ class FloatingService : Service() {
     }
 
     private fun openChat() {
-        if (chat == null) chat = FloatingChat(this)
+        if (chat == null) {
+            chat = FloatingChat(this)
+        }
 
         try {
             chat?.show()
@@ -656,7 +786,9 @@ class FloatingService : Service() {
         intent: Intent?,
         flags: Int,
         startId: Int
-    ) = START_STICKY
+    ): Int {
+        return START_STICKY
+    }
 
     override fun onDestroy() {
         chat?.dismiss()
