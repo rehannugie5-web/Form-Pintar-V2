@@ -61,6 +61,8 @@
     }
 
     function readDropdownOptions(listbox) {
+        if (!listbox) return [];
+
         const wasOpen =
             listbox.getAttribute("aria-expanded") === "true";
 
@@ -144,9 +146,8 @@
                     type: "unsupported",
                     note: "Pertanyaan berbentuk grid belum didukung"
                 };
-                registry.set(id, {
-                    type: "unsupported"
-                });
+
+                registry.set(id, { type: "unsupported" });
 
             } else if (radios.length) {
                 const items = radios.map(node => ({
@@ -157,15 +158,24 @@
                     norm(item.label) !== norm(OTHER)
                 );
 
-                q = {
-                    type: "radio",
-                    options: items.map(item => item.label)
-                };
+                if (items.length) {
+                    q = {
+                        type: "radio",
+                        options: items.map(item => item.label)
+                    };
 
-                registry.set(id, {
-                    type: "radio",
-                    items
-                });
+                    registry.set(id, {
+                        type: "radio",
+                        items
+                    });
+                } else {
+                    q = {
+                        type: "unsupported",
+                        note: "Pilihan radio tidak berhasil dibaca"
+                    };
+
+                    registry.set(id, { type: "unsupported" });
+                }
 
             } else if (checks.length) {
                 const items = checks.map(node => ({
@@ -176,15 +186,24 @@
                     norm(item.label) !== norm(OTHER)
                 );
 
-                q = {
-                    type: "checkbox",
-                    options: items.map(item => item.label)
-                };
+                if (items.length) {
+                    q = {
+                        type: "checkbox",
+                        options: items.map(item => item.label)
+                    };
 
-                registry.set(id, {
-                    type: "checkbox",
-                    items
-                });
+                    registry.set(id, {
+                        type: "checkbox",
+                        items
+                    });
+                } else {
+                    q = {
+                        type: "unsupported",
+                        note: "Pilihan checkbox tidak berhasil dibaca"
+                    };
+
+                    registry.set(id, { type: "unsupported" });
+                }
 
             } else if (listbox) {
                 const options = readDropdownOptions(listbox);
@@ -198,16 +217,14 @@
                     registry.set(id, {
                         type: "dropdown",
                         listbox
-                    }); 
+                    });
                 } else {
                     q = {
                         type: "unsupported",
                         note: "Pilihan dropdown tidak berhasil dibaca"
                     };
 
-                    registry.set(id, {
-                        type: "unsupported"
-                    });
+                    registry.set(id, { type: "unsupported" });
                 }
 
             } else if (textEl) {
@@ -223,9 +240,8 @@
                     type: "unsupported",
                     note: "Tipe pertanyaan belum didukung"
                 };
-                registry.set(id, {
-                    type: "unsupported"
-                });
+
+                registry.set(id, { type: "unsupported" });
             }
 
             out.push({
@@ -301,10 +317,13 @@
         }
 
         for (const a of answers) {
-            if (!a || a.id == null) continue;
+            if (!a || a.id == null) {
+                failed++;
+                continue;
+            }
 
             const q = registry.get(Number(a.id));
-            
+
             if (!q) {
                 failed++;
                 continue;
@@ -314,10 +333,15 @@
                 continue;
             }
 
-            if (a.answer == null || a.answer === "") {
+            if (
+                a.answer == null ||
+                a.answer === "" ||
+                (Array.isArray(a.answer) && a.answer.length === 0)
+            ) {
                 failed++;
                 continue;
             }
+
             try {
                 if (q.type === "text") {
                     setText(q.input, String(a.answer));
@@ -388,6 +412,9 @@
                     press(match.node);
 
                     await sleep(200);
+
+                } else {
+                    throw new Error("Tipe pertanyaan tidak dikenal");
                 }
 
                 done++;
@@ -429,4 +456,4 @@
         }
     };
 })();
-        
+            
