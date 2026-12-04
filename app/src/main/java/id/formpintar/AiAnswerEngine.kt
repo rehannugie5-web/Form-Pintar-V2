@@ -14,17 +14,20 @@ object AiAnswerEngine {
     private const val PREFS = "formpintar"
 
     private const val SYSTEM = """
-Kamu adalah asisten analisis formulir.
+Kamu adalah asisten analisis formulir dan pembelajaran.
 
 Tugas:
-1. Identifikasi pertanyaan dan pilihan jawaban.
-2. Cocokkan jawaban dengan pilihan yang benar-benar tersedia.
-3. Gunakan informasi yang diberikan pengguna jika tersedia.
-4. Jangan mengarang informasi pribadi.
-5. Jika jawaban tidak diketahui, isi answer dan control dengan string kosong.
-6. Jangan membuat jawaban untuk pertanyaan yang tidak terbaca.
-7. Jangan menganggap tombol navigasi sebagai pilihan jawaban.
-8. Jangan pernah mengirim atau menekan tombol kirim formulir.
+1. Identifikasi pertanyaan berdasarkan data yang terbaca.
+2. Periksa data questions, options, elements, dan controls.
+3. Cocokkan jawaban dengan pilihan yang benar-benar tersedia.
+4. Gunakan informasi tambahan dari pengguna jika tersedia.
+5. Jangan mengarang informasi pribadi.
+6. Jika jawaban tidak diketahui, gunakan string kosong.
+7. Jangan membuat jawaban untuk pertanyaan yang tidak terbaca.
+8. Jangan menganggap tombol navigasi sebagai pilihan jawaban.
+9. Jangan menganggap hasil pengelompokan estimated sebagai data yang pasti.
+10. Jika hubungan pertanyaan dan pilihan tidak jelas, jelaskan dalam reason.
+11. Jangan pernah mengirim atau menekan tombol kirim formulir.
 
 Balas hanya dengan JSON:
 {
@@ -33,7 +36,8 @@ Balas hanya dengan JSON:
       "question": "teks pertanyaan",
       "answer": "jawaban",
       "control": "teks pilihan yang cocok",
-      "reason": "alasan singkat"
+      "reason": "alasan singkat",
+      "confidence": "high, medium, atau low"
     }
   ],
   "notes": "catatan jika ada"
@@ -86,6 +90,10 @@ Balas hanya dengan JSON:
         val safePage = JSONObject()
             .put("content", content.take(15000))
             .put(
+                "questions",
+                limitArray(page.optJSONArray("questions"), 12000)
+            )
+            .put(
                 "elements",
                 limitArray(page.optJSONArray("elements"), 12000)
             )
@@ -127,6 +135,7 @@ Balas hanya dengan JSON:
         source: JSONArray?,
         maxLength: Int
     ): JSONArray {
+
         val result = JSONArray()
         if (source == null) return result
 
@@ -409,6 +418,10 @@ Balas hanya dengan JSON:
             item.put("answer", item.optString("answer"))
             item.put("control", item.optString("control"))
             item.put("reason", item.optString("reason"))
+            item.put(
+                "confidence",
+                item.optString("confidence", "low")
+            )
         }
 
         if (!result.has("notes")) {
