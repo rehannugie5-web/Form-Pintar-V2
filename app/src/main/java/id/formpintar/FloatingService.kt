@@ -1,3 +1,4 @@
+
 package id.formpintar
 
 import android.app.Service
@@ -5,13 +6,15 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
+import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowManager
 import android.widget.TextView
-import android.graphics.drawable.GradientDrawable
+import kotlin.math.abs
 
 class FloatingService : Service() {
 
@@ -23,8 +26,10 @@ class FloatingService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+
         windowManager = getSystemService(WINDOW_SERVICE)
             as WindowManager
+
         createFloatingButton()
     }
 
@@ -36,21 +41,27 @@ class FloatingService : Service() {
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             typeface = Typeface.DEFAULT_BOLD
+
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.rgb(14, 107, 99))
                 setStroke(3, Color.WHITE)
             }
+
             elevation = 10f
         }
+
+        val windowType =
+            if (Build.VERSION.SDK_INT >= 26) {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                WindowManager.LayoutParams.TYPE_PHONE
+            }
 
         val params = WindowManager.LayoutParams(
             58,
             58,
-            if (Build.VERSION.SDK_INT >= 26)
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            else
-                WindowManager.LayoutParams.TYPE_PHONE,
+            windowType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -65,7 +76,7 @@ class FloatingService : Service() {
         var touchY = 0f
         var moved = false
 
-        button.setOnTouchListener { view, event ->
+        button.setOnTouchListener { _, event ->
 
             when (event.action) {
 
@@ -82,8 +93,7 @@ class FloatingService : Service() {
                     val dx = (event.rawX - touchX).toInt()
                     val dy = (event.rawY - touchY).toInt()
 
-                    if (kotlin.math.abs(dx) > 8 ||
-                        kotlin.math.abs(dy) > 8) {
+                    if (abs(dx) > 8 || abs(dy) > 8) {
                         moved = true
                     }
 
@@ -91,47 +101,48 @@ class FloatingService : Service() {
                     params.y = startY + dy
 
                     windowManager.updateViewLayout(
-                        button, params
+                        button,
+                        params
                     )
+
                     true
                 }
 
-                
-MotionEvent.ACTION_UP -> {
-    if (!moved) {
-        if (Build.VERSION.SDK_INT < 23 ||
-            android.provider.Settings.canDrawOverlays(this)
-        ) {
-            if (floatingChat == null) {
-                floatingChat = FloatingChat(this)
+                MotionEvent.ACTION_UP -> {
+                    if (!moved) {
+                        if (Build.VERSION.SDK_INT < 23 ||
+                            Settings.canDrawOverlays(this)
+                        ) {
+                            if (floatingChat == null) {
+                                floatingChat = FloatingChat(this)
+                            }
+
+                            floatingChat?.show()
+                        }
+                    }
+
+                    true
+                }
+
+                else -> false
             }
-            floatingChat?.show()
         }
-        true
-      }
-   
-     else -> false
-      
-    }
-}
 
         floatingView = button
-
         windowManager.addView(button, params)
     }
 
-    
-override fun onDestroy() {
-    floatingChat?.dismiss()
-    floatingChat = null
+    override fun onDestroy() {
+        floatingChat?.dismiss()
+        floatingChat = null
 
-    floatingView?.let {
-        windowManager.removeView(it)
+        floatingView?.let {
+            if (it.isAttachedToWindow) {
+                windowManager.removeView(it)
+            }
+        }
+
+        floatingView = null
+        super.onDestroy()
     }
-
-    floatingView = null
-    super.onDestroy()
 }
-
-}
-
