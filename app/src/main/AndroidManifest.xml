@@ -2,11 +2,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Izin internet untuk API AI -->
     <uses-permission android:name="android.permission.INTERNET" />
-
-    <!-- Izin floating window -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:allowBackup="false"
@@ -15,7 +15,14 @@
 
         <service
             android:name=".FloatingService"
-            android:exported="false" />
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Menampilkan tombol asisten mengambang yang dapat dipindahkan pengguna." />
+
+        </service>
 
         <activity
             android:name=".MainActivity"
@@ -32,13 +39,8 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:scheme="https"
-                    android:host="docs.google.com"
-                    android:pathPrefix="/forms" />
-                <data
-                    android:scheme="https"
-                    android:host="forms.gle" />
+                <data android:scheme="https" android:host="docs.google.com" android:pathPrefix="/forms" />
+                <data android:scheme="https" android:host="forms.gle" />
             </intent-filter>
 
             <intent-filter>
