@@ -47,6 +47,16 @@ class FormAccessibilityService : AccessibilityService() {
         "formulir"
     )
 
+    private val navigationLabels = listOf(
+        "berikutnya",
+        "next",
+        "kembali",
+        "back",
+        "kirim",
+        "submit",
+        "send"
+    )
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
 
@@ -59,6 +69,7 @@ class FormAccessibilityService : AccessibilityService() {
             val elements = JSONArray()
             val controls = JSONArray()
             val buttons = JSONArray()
+            val questions = JSONArray()
 
             collectElements(
                 root,
@@ -68,20 +79,29 @@ class FormAccessibilityService : AccessibilityService() {
                 0
             )
 
+            collectQuestions(root, questions, 0)
+
             val content = buildString {
                 for (i in 0 until elements.length()) {
                     val item = elements.optJSONObject(i) ?: continue
 
                     val text = item.optString("text")
                     val description = item.optString("description")
+                    val hint = item.optString("hint")
 
-                    if (text.isNotBlank()) append(text).append("\n")
+                    if (text.isNotBlank()) {
+                        append(text).append("\n")
+                    }
 
                     if (
                         description.isNotBlank() &&
                         description != text
                     ) {
                         append(description).append("\n")
+                    }
+
+                    if (hint.isNotBlank()) {
+                        append(hint).append("\n")
                     }
                 }
             }.trim()
@@ -108,6 +128,7 @@ class FormAccessibilityService : AccessibilityService() {
                 .put("elements", elements)
                 .put("controls", controls)
                 .put("buttons", buttons)
+                .put("questions", questions)
                 .put("timestamp", timestamp)
 
             latestPageText = content
@@ -133,6 +154,7 @@ class FormAccessibilityService : AccessibilityService() {
         if (depth > 40 || elements.length() >= 1500) return
 
         val text = node.text?.toString()?.trim().orEmpty()
+
         val description = node.contentDescription
             ?.toString()?.trim().orEmpty()
 
@@ -185,16 +207,6 @@ class FormAccessibilityService : AccessibilityService() {
 
         val label = "$text $description $hint".lowercase()
 
-        val navigationLabels = listOf(
-            "berikutnya",
-            "next",
-            "kembali",
-            "back",
-            "kirim",
-            "submit",
-            "send"
-        )
-
         if (
             navigationLabels.any { label.contains(it) } &&
             (clickable || enabled)
@@ -218,6 +230,167 @@ class FormAccessibilityService : AccessibilityService() {
             } finally {
                 child.recycle()
             }
+        }
+    }
+
+    private fun collectQuestions(
+        node: AccessibilityNodeInfo,
+        questions: JSONArray,
+        depth: Int
+    ) {
+        if (depth > 40 || questions.length() >= 100) return
+
+        val className = node.className?.toString().orEmpty()
+        val viewId = node.viewIdResourceName.orEmpty()
+
+        val ownText = node.text?.toString()?.trim().orEmpty()
+        val ownDescription =
+            node.contentDescription?.toString()?.trim().orEmpty()
+
+        val combinedLabel = "$ownText $ownDescription".trim()
+
+        val hasQuestionLikeText =
+            combinedLabel.isNotBlank() &&
+            (
+                combinedLabel.contains("?") ||
+                combinedLabel.contains("*") ||
+                combinedLabel.length >= 15
+            )
+
+        val optionNodes = mutableListOf<AccessibilityNodeInfo>()
+        val textFields = mutableListOf<AccessibilityNodeInfo>()
+
+        collectQuestionControls(
+            node,
+            optionNodes,
+            textFields,
+            0
+        )
+
+        val options = JSONArray()
+
+        for (control in optionNodes) {
+            val optionText = buildString {
+                append(control.text?.toString().orEmpty())
+                append(" ")
+                append(control.contentDescription?.toString().orEmpty())
+            }.trim()
+
+            if (optionText.isNotBlank()) {
+                options.put(
+                    JSONObject()
+                        .put("text", optionText)
+                        .put("checked", control.isChecked)
+                        .put("enabled", control.isEnabled)
+                        .put("className", control.className?.toString().orEmpty())
+                        .put("viewId", control.viewIdResourceName ?: "")
+                    )
+            }
+        }
+
+        val fields = JSONArray()
+
+        for (field in textFields) {
+            fields.put(
+                JSONObject()
+                    .put("text", field.text?.toString().orEmpty())
+                    .put("hint", getHint(field))
+                    .put("className", field.className?.toString().orEmpty())
+                    .put("viewId", field.viewIdResourceName ?: "")
+                    .put("enabled", field.isEnabled)
+            )
+        }
+
+        val type = when {
+            optionNodes.isNotEmpty() -> {
+                val classes = optionNodes.joinToString(" ") {
+                    it.className?.toString().orEmpty().lowercase()
+                }
+
+                if (
+                    classes.contains("checkbox") ||
+                    classes.contains("multi")
+                ) {
+                    "checkbox"
+                } else {
+                    "radio_or_choice"
+                }
+            }
+
+            textFields.isNotEmpty() -> "text"
+
+            else -> "unknown"
+        }
+
+        if (
+            hasQuestionLikeText &&
+            (options.length() > 0 || fields.length() > 0)
+        ) {
+            questions.put(
+                JSONObject()
+                    .put("question", combinedLabel)
+                    .put("options", options)
+                    .put("fields", fields)
+                    .put("type", type)
+                    .put("confidence", "estimated")
+                    .put("viewId", viewId)
+                    .put("className", className)
+            )
+        }
+
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+
+            try {
+                collectQuestions(
+                    child,
+                    questions,
+                    depth + 1
+                )
+            } finally {
+                child.recycle()
+            }
+        }
+    }
+
+    private fun collectQuestionControls(
+        node: AccessibilityNodeInfo,
+        options: MutableList<AccessibilityNodeInfo>,
+        fields: MutableList<AccessibilityNodeInfo>,
+        depth: Int
+    ) {
+        if (depth > 8) return
+        if (options.size + fields.size >= 100) return
+
+        if (node.isCheckable) {
+            options.add(node)
+        }
+
+        if (node.isEditable) {
+            fields.add(node)
+        }
+
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+
+            try {
+                collectQuestionControls(
+                    child,
+                    options,
+                    fields,
+                    depth + 1
+                )
+            } finally {
+                child.recycle()
+            }
+        }
+    }
+
+    private fun getHint(node: AccessibilityNodeInfo): String {
+        return if (Build.VERSION.SDK_INT >= 26) {
+            node.hintText?.toString().orEmpty()
+        } else {
+            ""
         }
     }
 
