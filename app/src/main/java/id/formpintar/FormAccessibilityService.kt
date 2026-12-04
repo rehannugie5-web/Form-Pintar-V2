@@ -4,7 +4,7 @@ package id.formpintar
 import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import android.os.Build
+import android.graphics.Rect
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -16,89 +16,195 @@ class FormAccessibilityService : AccessibilityService() {
 
         @Volatile
         var isGoogleFormDetected: Boolean = false
+
+        @Volatile
+        var latestPageText: String = ""
+
+        @Volatile
+        var latestControls: String = "[]"
     }
+
+    private val supportedBrowsers = setOf(
+        "com.android.chrome",
+        "org.mozilla.firefox",
+        "com.microsoft.emmx",
+        "com.brave.browser"
+    )
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
 
         val packageName = event.packageName?.toString() ?: return
 
-        // Batasi pembacaan ke browser yang didukung.
-        val supportedBrowser = packageName in listOf(
-            "com.android.chrome",
-            "org.mozilla.firefox",
-            "com.microsoft.emmx",
-            "com.brave.browser"
-        )
-
-        if (!supportedBrowser) {
+        if (packageName !in supportedBrowsers) {
+            latestPageData = ""
+            latestPageText = ""
+            latestControls = "[]"
+            isGoogleFormDetected = false
             return
         }
 
         val root = rootInActiveWindow ?: return
 
         try {
-            val pageText = JSONArray()
-            collectText(root, pageText)
+            val elements = JSONArray()
+            val controls = JSONArray()
+            val buttons = JSONArray()
 
-            val combinedText = buildString {
-                for (i in 0 until pageText.length()) {
-                    val item = pageText.optString(i)
-                    if (item.isNotBlank()) {
-                        append(item).append("\n")
+            collectElements(
+                root,
+                elements,
+                controls,
+                buttons
+            )
+
+            val content = buildString {
+                for (i in 0 until elements.length()) {
+                    val item = elements.optJSONObject(i) ?: continue
+                    val text = item.optString("text")
+                    val description = item.optString("description")
+
+                    if (text.isNotBlank()) {
+                        append(text).append("\n")
+                    }
+
+                    if (description.isNotBlank() &&
+                        description != text
+                    ) {
+                        append(description).append("\n")
                     }
                 }
-            }
+            }.trim()
 
-            val lowerText = combinedText.lowercase()
+            val lower = content.lowercase()
+
+            val formClues = listOf(
+                "google forms",
+                "formulir",
+                "pertanyaan wajib",
+                "submit",
+                "kirim",
+                "berikutnya"
+            )
+
+            val hasFormControls = controls.length() > 0
 
             val detected =
-                lowerText.contains("docs.google.com/forms") ||
-                lowerText.contains("google forms") ||
-                lowerText.contains("formulir")
+                lower.contains("docs.google.com/forms") ||
+                lower.contains("google forms") ||
+                (
+                    hasFormControls &&
+                    formClues.any { lower.contains(it) }
+                )
 
             isGoogleFormDetected = detected
+            latestPageText = content
+            latestControls = controls.toString()
 
-            if (detected) {
-                val result = JSONObject()
-                    .put("detected", true)
-                    .put("package", packageName)
-                    .put("content", combinedText)
+            val result = JSONObject()
+                .put("detected", detected)
+                .put("package", packageName)
+                .put("content", content)
+                .put("elements", elements)
+                .put("controls", controls)
+                .put("buttons", buttons)
+                .put("timestamp", System.currentTimeMillis())
 
-                latestPageData = result.toString()
-            } else {
-                latestPageData = ""
-            }
+            latestPageData = result.toString()
 
         } catch (_: Exception) {
             latestPageData = ""
+            latestPageText = ""
+            latestControls = "[]"
+            isGoogleFormDetected = false
         } finally {
             root.recycle()
         }
     }
 
-    private fun collectText(
+    private fun collectElements(
         node: AccessibilityNodeInfo,
-        output: JSONArray
+        elements: JSONArray,
+        controls: JSONArray,
+        buttons: JSONArray
     ) {
-        val text = node.text?.toString()?.trim()
-
-        if (!text.isNullOrBlank()) {
-            output.put(text)
-        }
+        val text = node.text?.toString()?.trim() ?: ""
 
         val description =
-            node.contentDescription?.toString()?.trim()
+            node.contentDescription?.toString()?.trim() ?: ""
 
-        if (!description.isNullOrBlank()) {
-            output.put(description)
+        val className = node.className?.toString() ?: ""
+
+        val clickable = node.isClickable
+        val checkable = node.isCheckable
+        val checked = node.isChecked
+        val editable = node.isEditable
+        val enabled = node.isEnabled
+
+        val bounds = Rect()
+        node.getBoundsInScreen(bounds)
+
+        val element = JSONObject()
+            .put("text", text)
+            .put("description", description)
+            .put("className", className)
+            .put("clickable", clickable)
+            .put("checkable", checkable)
+            .put("checked", checked)
+            .put("editable", editable)
+            .put("enabled", enabled)
+            .put("viewId", node.viewIdResourceName ?: "")
+            .put(
+                "bounds",
+                JSONObject()
+                    .put("left", bounds.left)
+                    .put("top", bounds.top)
+                    .put("right", bounds.right)
+                    .put("bottom", bounds.bottom)
+            )
+
+        if (
+            text.isNotBlank() ||
+            description.isNotBlank() ||
+            clickable ||
+            checkable ||
+            editable
+        ) {
+            elements.put(element)
+        }
+
+        if (clickable || checkable || editable) {
+            controls.put(element)
+        }
+
+        val label = "$text $description".lowercase()
+
+        val navigationLabels = listOf(
+            "berikutnya",
+            "next",
+            "kembali",
+            "back",
+            "kirim",
+            "submit"
+        )
+
+        if (
+            navigationLabels.any { label.contains(it) } &&
+            (clickable || enabled)
+        ) {
+            buttons.put(element)
         }
 
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
 
             try {
-                collectText(child, output)
+                collectElements(
+                    child,
+                    elements,
+                    controls,
+                    buttons
+                )
             } finally {
                 child.recycle()
             }
@@ -107,6 +213,16 @@ class FormAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         latestPageData = ""
+        latestPageText = ""
+        latestControls = "[]"
         isGoogleFormDetected = false
+    }
+
+    override fun onDestroy() {
+        latestPageData = ""
+        latestPageText = ""
+        latestControls = "[]"
+        isGoogleFormDetected = false
+        super.onDestroy()
     }
 }
