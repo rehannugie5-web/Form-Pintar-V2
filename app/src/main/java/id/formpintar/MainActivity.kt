@@ -6,8 +6,12 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.text.InputType
+import android.view.Gravity
 import android.view.inputmethod.EditorInfo
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -18,11 +22,9 @@ import org.json.JSONObject
 import org.json.JSONTokener
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 import kotlin.concurrent.thread
-import android.net.Uri
-import android.os.Build
-import android.provider.Settings
-
 
 class MainActivity : Activity() {
 
@@ -32,78 +34,107 @@ class MainActivity : Activity() {
     private lateinit var solveBtn: Button
 
     private val accent = Color.parseColor("#0E6B63")
+
     private val prefs by lazy {
         getSharedPreferences("formpintar", Context.MODE_PRIVATE)
     }
-    private val injected by lazy {
-        assets.open("formpintar.js").bufferedReader().use { it.readText() }
-    }
 
-    private var answers = JSONArray()
+    private val injected by lazy {
+        assets.open("formpintar.js")
+            .bufferedReader()
+            .use { it.readText() }
+    }
 
     private fun dp(n: Int) =
         (n * resources.displayMetrics.density).toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
-    super.onCreate()
-    buildUi()
-    handleIntent(intent)
-    checkOverlayPermission()
+        super.onCreate(savedInstanceState)
+
+        buildUi()
+        handleIntent(intent)
+        checkOverlayPermission()
     }
-
-    
-private fun checkOverlayPermission() {
-
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-        !Settings.canDrawOverlays(this)
-    ) {
-        val intent = Intent(
-            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-            Uri.parse("package:$packageName")
-        )
-
-        startActivityForResult(intent, 1001)
-
-    } else {
-        startFloatingService()
-    }
-}
-
-private fun startFloatingService() {
-    val intent = Intent(
-        this,
-        FloatingService::class.java
-    )
-
-    startService(intent)
-}
-
-override fun onActivityResult(
-    requestCode: Int,
-    resultCode: Int,
-    data: Intent?
-) {
-    super.onActivityResult(requestCode, resultCode, data)
-
-    if (requestCode == 1001) {
-        if (Settings.canDrawOverlays(this)) {
-            startFloatingService()
-        } else {
-            setStatus("Izin Floating Button belum diberikan.", true)
-        }
-    }
-}
-
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleIntent(intent)
+    }
+
+    private fun checkOverlayPermission() {
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+            !Settings.canDrawOverlays(this)
+        ) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            startActivityForResult(intent, 1001)
+        } else {
+            startFloatingService()
+        }
+    }
+
+    private fun startFloatingService() {
+        val serviceIntent = Intent(
+            this,
+            FloatingService::class.java
+        )
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(serviceIntent)
+            } else {
+                startService(serviceIntent)
+            }
+        } catch (e: Exception) {
+            setStatus(
+                "Floating Service gagal dijalankan: ${e.message}",
+                true
+            )
+        }
+    }
+
+    @Deprecated("Deprecated in Android")
+    override fun onActivityResult(
+        requestCode: Int,
+        resultCode: Int,
+        data: Intent?
+    ) {
+        super.onActivityResult(requestCode, resultCode, data)
+
+        if (requestCode == 1001) {
+            if (
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                Settings.canDrawOverlays(this)
+            ) {
+                startFloatingService()
+            } else {
+                setStatus(
+                    "Izin Floating Button belum diberikan.",
+                    true
+                )
+            }
+        }
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
-        if (web.canGoBack()) web.goBack()
-        else super.onBackPressed()
+        if (::web.isInitialized && web.canGoBack()) {
+            web.goBack()
+        } else {
+            super.onBackPressed()
+        }
+    }
+
+    override fun onDestroy() {
+        if (::web.isInitialized) {
+            web.stopLoading()
+            web.destroy()
+        }
+        super.onDestroy()
     }
 
     private fun buildUi() {
@@ -116,9 +147,14 @@ override fun onActivityResult(
             setSingleLine()
             inputType = InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_GO
-            setOnEditorActionListener { _, _, _ ->
-                openUrl(text.toString())
-                true
+
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_GO) {
+                    openUrl(text.toString())
+                    true
+                } else {
+                    false
+                }
             }
         }
 
@@ -131,15 +167,24 @@ override fun onActivityResult(
 
         val setBtn = Button(this).apply {
             text = "Atur AI"
-            setOnClickListener { showSettings() }
+            setOnClickListener {
+                showSettings()
+            }
         }
 
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(8), dp(8), dp(8), dp(4))
-            addView(urlField, LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
-            ))
+
+            addView(
+                urlField,
+                LinearLayout.LayoutParams(
+                    0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    1f
+                )
+            )
+
             addView(openBtn)
             addView(setBtn)
         }
@@ -147,7 +192,11 @@ override fun onActivityResult(
         web = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            addJavascriptInterface(Bridge(), "AndroidBridge")
+
+            addJavascriptInterface(
+                Bridge(),
+                "AndroidBridge"
+            )
 
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(
@@ -155,6 +204,7 @@ override fun onActivityResult(
                     url: String?
                 ) {
                     view.evaluateJavascript(injected, null)
+                    setStatus("Halaman selesai dimuat.")
                 }
             }
         }
@@ -169,27 +219,47 @@ override fun onActivityResult(
             text = "Jawab dengan AI"
             setTextColor(Color.WHITE)
             setBackgroundColor(accent)
-            setOnClickListener { solve() }
+
+            setOnClickListener {
+                solve()
+            }
         }
 
         val solveWrap = LinearLayout(this).apply {
             setPadding(dp(12), dp(4), dp(12), dp(12))
-            addView(solveBtn,
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT)
+
+            addView(
+                solveBtn,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
         }
 
         root.addView(bar)
-        root.addView(web, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
-        ))
+
+        root.addView(
+            web,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        )
+
         root.addView(status)
         root.addView(solveWrap)
 
         setContentView(root)
     }
 
-    private fun setStatus(msg: String, error: Boolean = false) {
+    private fun setStatus(
+        msg: String,
+        error: Boolean = false
+    ) {
+        if (!::status.isInitialized) return
+
         status.text = msg
         status.setTextColor(
             if (error) Color.RED else Color.DKGRAY
@@ -207,10 +277,14 @@ override fun onActivityResult(
         ) = EditText(this).apply {
             hint = hintText
             setText(value)
-            inputType = if (password)
+
+            inputType = if (password) {
                 InputType.TYPE_CLASS_TEXT or
                     InputType.TYPE_TEXT_VARIATION_PASSWORD
-            else InputType.TYPE_CLASS_TEXT
+            } else {
+                InputType.TYPE_CLASS_TEXT
+            }
+
             setSingleLine()
         }
 
@@ -246,7 +320,8 @@ override fun onActivityResult(
             hint = "Konteks atau materi (opsional)"
             setText(prefs.getString("ctx", ""))
             minLines = 3
-            gravity = android.view.Gravity.TOP
+            gravity = Gravity.TOP
+
             inputType = InputType.TYPE_CLASS_TEXT or
                 InputType.TYPE_TEXT_FLAG_MULTI_LINE
         }
@@ -254,6 +329,7 @@ override fun onActivityResult(
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), 0)
+
             addView(provider)
             addView(openaiKey)
             addView(geminiKey)
@@ -264,28 +340,51 @@ override fun onActivityResult(
 
         AlertDialog.Builder(this)
             .setTitle("Pengaturan Multi-AI")
-            .setView(ScrollView(this).apply {
-                addView(box)
-            })
+            .setView(
+                ScrollView(this).apply {
+                    addView(box)
+                }
+            )
             .setPositiveButton("Simpan") { _, _ ->
 
-                val selected = provider.text.toString()
-                    .trim().lowercase()
+                val selected = provider.text
+                    .toString()
+                    .trim()
+                    .lowercase()
 
-                if (selected !in listOf(
-                        "openai", "gemini", "claude"
-                    )) {
+                if (
+                    selected !in listOf(
+                        "openai",
+                        "gemini",
+                        "claude"
+                    )
+                ) {
                     setStatus("Pilihan AI tidak valid.", true)
                     return@setPositiveButton
                 }
 
                 prefs.edit()
                     .putString("provider", selected)
-                    .putString("openai_key", openaiKey.text.toString().trim())
-                    .putString("gemini_key", geminiKey.text.toString().trim())
-                    .putString("claude_key", claudeKey.text.toString().trim())
-                    .putString("model", model.text.toString().trim())
-                    .putString("ctx", ctx.text.toString())
+                    .putString(
+                        "openai_key",
+                        openaiKey.text.toString().trim()
+                    )
+                    .putString(
+                        "gemini_key",
+                        geminiKey.text.toString().trim()
+                    )
+                    .putString(
+                        "claude_key",
+                        claudeKey.text.toString().trim()
+                    )
+                    .putString(
+                        "model",
+                        model.text.toString().trim()
+                    )
+                    .putString(
+                        "ctx",
+                        ctx.text.toString()
+                    )
                     .apply()
 
                 setStatus("Pengaturan AI berhasil disimpan.")
@@ -296,25 +395,46 @@ override fun onActivityResult(
 
     // BUKA GOOGLE FORM
 
-    private fun handleIntent(i: Intent?) {
-        val link = when (i?.action) {
-            Intent.ACTION_VIEW -> i.dataString
+    private fun handleIntent(intent: Intent?) {
+        val link = when (intent?.action) {
+            Intent.ACTION_VIEW -> intent.dataString
+
             Intent.ACTION_SEND ->
-                i.getStringExtra(Intent.EXTRA_TEXT)?.let {
+                intent.getStringExtra(Intent.EXTRA_TEXT)?.let {
                     Regex("https?://\\S+").find(it)?.value
                 }
+
             else -> null
         }
 
-        if (link != null) openUrl(link)
+        if (link != null) {
+            openUrl(link)
+        }
     }
 
     private fun openUrl(raw: String) {
-        val s = raw.trim()
-        if (s.isEmpty()) return
+        val value = raw.trim()
 
-        val url = if (s.startsWith("http"))
-            s else "https://$s"
+        if (value.isEmpty()) return
+
+        val url = if (
+            value.startsWith("http://") ||
+            value.startsWith("https://")
+        ) {
+            value
+        } else {
+            "https://$value"
+        }
+
+        val uri = Uri.parse(url)
+
+        if (
+            uri.scheme !in listOf("http", "https") ||
+            uri.host.isNullOrBlank()
+        ) {
+            setStatus("Link tidak valid.", true)
+            return
+        }
 
         urlField.setText(url)
         web.loadUrl(url)
@@ -324,7 +444,6 @@ override fun onActivityResult(
     // PROSES AI
 
     private fun solve() {
-
         val provider = prefs.getString("provider", "openai")!!
 
         val keyName = when (provider) {
@@ -341,98 +460,107 @@ override fun onActivityResult(
             return
         }
 
+        solveBtn.isEnabled = false
         setStatus("Membaca pertanyaan...")
-        
+
         web.evaluateJavascript(
             "window.FormPintar ? FormPintar.scan() : null"
         ) { raw ->
 
-            val str = try {
-                JSONTokener(raw).nextValue() as? String
-            } catch (e: Exception) {
-                null
-            }
-
-            if (str == null) {
-                setStatus("Buka halaman Google Form dulu.", true)
-                return@evaluateJavascript
-            }
-
-            val all = JSONArray(str)
-            val send = JSONArray()
-
-            for (i in 0 until all.length()) {
-                val q = all.getJSONObject(i)
-
-                if (q.getString("type") == "unsupported")
-                    continue
-
-                send.put(
-                    JSONObject()
-                        .put("id", q.getInt("id"))
-                        .put("type", q.getString("type"))
-                        .put("question", q.getString("question"))
-                        .put(
-                            "options",
-                            q.optJSONArray("options") ?: JSONArray()
+            try {
+                val scanResult =
+                    JSONTokener(raw).nextValue() as? String
+                        ?: throw Exception(
+                            "Script Form Pintar belum tersedia."
                         )
-                )
-            }
 
-            if (send.length() == 0) {
-                setStatus("Tidak ada pertanyaan yang bisa dibaca.", true)
-                return@evaluateJavascript
-            }
+                val all = JSONArray(scanResult)
+                val send = JSONArray()
 
-            val skipped = all.length() - send.length()
+                for (i in 0 until all.length()) {
+                    val q = all.getJSONObject(i)
 
-            setStatus("AI sedang menjawab...")
-            solveBtn.isEnabled = false
-
-            val model = prefs.getString("model", "")!!
-            val ctx = prefs.getString("ctx", "")!!
-
-            thread {
-                try {
-                    val result = when (provider) {
-                        "gemini" ->
-                            callGemini(key, model, ctx, send)
-
-                        "claude" ->
-                            callClaude(key, model, ctx, send)
-
-                        else ->
-                            callOpenAI(key, model, ctx, send)
+                    if (q.optString("type") == "unsupported") {
+                        continue
                     }
 
-                    runOnUiThread {
-                        answers = result
-                        review(all, result, skipped)
-                    }
+                    send.put(
+                        JSONObject()
+                            .put("id", q.getInt("id"))
+                            .put("type", q.getString("type"))
+                            .put("question", q.getString("question"))
+                            .put(
+                                "options",
+                                q.optJSONArray("options") ?: JSONArray()
+                            )
+                    )
+                }
 
-                } catch (e: Exception) {
-                    runOnUiThread {
-                        setStatus(
-                            e.message ?: "AI gagal dihubungi.",
-                            true
-                        )
-                    }
-                } finally {
-                    runOnUiThread {
-                        solveBtn.isEnabled = true
+                if (send.length() == 0) {
+                    throw Exception(
+                        "Tidak ada pertanyaan yang bisa dibaca."
+                    )
+                }
+
+                val skipped = all.length() - send.length()
+
+                setStatus("AI sedang menjawab...")
+
+                val model = prefs.getString("model", "")!!
+                val ctx = prefs.getString("ctx", "")!!
+
+                thread {
+                    try {
+                        val result = when (provider) {
+                            "gemini" ->
+                                callGemini(key, model, ctx, send)
+
+                            "claude" ->
+                                callClaude(key, model, ctx, send)
+
+                            else ->
+                                callOpenAI(key, model, ctx, send)
+                        }
+
+                        runOnUiThread {
+                            review(all, result, skipped)
+                        }
+
+                    } catch (e: Exception) {
+                        runOnUiThread {
+                            setStatus(
+                                e.message ?: "AI gagal dihubungi.",
+                                true
+                            )
+                        }
+                    } finally {
+                        runOnUiThread {
+                            solveBtn.isEnabled = true
+                        }
                     }
                 }
+
+            } catch (e: Exception) {
+                solveBtn.isEnabled = true
+                setStatus(
+                    e.message ?: "Gagal membaca formulir.",
+                    true
+                )
             }
         }
     }
 
     private fun makePrompt(
         ctx: String,
-        qs: JSONArray
+        questions: JSONArray
     ): String {
-        return (if (ctx.isNotBlank())
-            "Konteks:\n$ctx\n\n" else "") +
-            "Pertanyaan:\n$qs"
+        return (
+            if (ctx.isNotBlank()) {
+                "Konteks:\n$ctx\n\n"
+            } else {
+                ""
+            }
+        ) + "Pertanyaan:\n$questions"
     }
 
     private fun parseAnswers(text: String): JSONArray {
@@ -441,7 +569,8 @@ override fun onActivityResult(
             .replace("```", "")
             .trim()
 
-        val match = Regex("\\[[\\s\\S]*\\]").find(cleaned)
+        val match = Regex("\\[[\\s\\S]*\\]")
+            .find(cleaned)
             ?: throw Exception("Format jawaban AI tidak valid.")
 
         return JSONArray(match.value)
@@ -453,7 +582,7 @@ override fun onActivityResult(
         key: String,
         model: String,
         ctx: String,
-        qs: JSONArray
+        questions: JSONArray
     ): JSONArray {
 
         val body = JSONObject()
@@ -473,7 +602,10 @@ override fun onActivityResult(
                     .put(
                         JSONObject()
                             .put("role", "user")
-                            .put("content", makePrompt(ctx, qs))
+                            .put(
+                                "content",
+                                makePrompt(ctx, questions)
+                            )
                     )
             )
 
@@ -499,7 +631,7 @@ override fun onActivityResult(
         key: String,
         model: String,
         ctx: String,
-        qs: JSONArray
+        questions: JSONArray
     ): JSONArray {
 
         val selectedModel = model.ifBlank {
@@ -526,7 +658,7 @@ override fun onActivityResult(
                             JSONArray().put(
                                 JSONObject().put(
                                     "text",
-                                    makePrompt(ctx, qs)
+                                    makePrompt(ctx, questions)
                                 )
                             )
                         )
@@ -537,9 +669,16 @@ override fun onActivityResult(
                 JSONObject().put("maxOutputTokens", 4000)
             )
 
+        val encodedKey = URLEncoder.encode(
+            key,
+            StandardCharsets.UTF_8.name()
+        )
+
         val response = request(
             "https://generativelanguage.googleapis.com/v1beta/models/" +
-                selectedModel + ":generateContent?key=" + key,
+                selectedModel +
+                ":generateContent?key=" +
+                encodedKey,
             "",
             body,
             ""
@@ -562,7 +701,7 @@ override fun onActivityResult(
         key: String,
         model: String,
         ctx: String,
-        qs: JSONArray
+        questions: JSONArray
     ): JSONArray {
 
         val body = JSONObject()
@@ -579,7 +718,10 @@ override fun onActivityResult(
                 JSONArray().put(
                     JSONObject()
                         .put("role", "user")
-                        .put("content", makePrompt(ctx, qs))
+                        .put(
+                            "content",
+                            makePrompt(ctx, questions)
+                        )
                 )
             )
 
@@ -609,52 +751,71 @@ override fun onActivityResult(
 
         val connection =
             URL(url).openConnection() as HttpURLConnection
+        
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 20000
+            connection.readTimeout = 90000
+            connection.doOutput = true
 
-        connection.requestMethod = "POST"
-        connection.connectTimeout = 20000
-        connection.readTimeout = 90000
-        connection.doOutput = true
+            connection.setRequestProperty(
+                "Content-Type",
+                "application/json; charset=UTF-8"
+            )
 
-        connection.setRequestProperty(
-            "Content-Type", "application/json"
-        )
+            when (authType) {
+                "Bearer" -> {
+                    connection.setRequestProperty(
+                        "Authorization",
+                        "Bearer $key"
+                    )
+                }
 
-        when (authType) {
-            "Bearer" ->
-                connection.setRequestProperty(
-                    "Authorization", "Bearer $key"
-                )
+                "Claude" -> {
+                    connection.setRequestProperty(
+                        "x-api-key",
+                        key
+                    )
 
-            "Claude" -> {
-                connection.setRequestProperty("x-api-key", key)
-                connection.setRequestProperty(
-                    "anthropic-version", "2023-06-01"
+                    connection.setRequestProperty(
+                        "anthropic-version",
+                        "2023-06-01"
+                    )
+                }
+            }
+
+            connection.outputStream.use {
+                it.write(
+                    body.toString().toByteArray(
+                        StandardCharsets.UTF_8
+                    )
                 )
             }
-        }
 
-        connection.outputStream.use {
-            it.write(body.toString().toByteArray())
-        }
+            val code = connection.responseCode
 
-        val code = connection.responseCode
-
-        val response = (
-            if (code in 200..299)
+            val stream = if (code in 200..299) {
                 connection.inputStream
-            else
+            } else {
                 connection.errorStream
-            ).bufferedReader().use { it.readText() }
+                    ?: throw Exception("API Error $code")
+            }
 
-        connection.disconnect()
+            val response = stream
+                .bufferedReader(StandardCharsets.UTF_8)
+                .use { it.readText() }
 
-        if (code !in 200..299) {
-            throw Exception(
-                "API Error $code: ${response.take(250)}"
-            )
+            if (code !in 200..299) {
+                throw Exception(
+                    "API Error $code: ${response.take(250)}"
+                )
+            }
+
+            return response
+
+        } finally {
+            connection.disconnect()
         }
-
-        return response
     }
 
     // PERIKSA JAWABAN
@@ -664,11 +825,11 @@ override fun onActivityResult(
         result: JSONArray,
         skipped: Int
     ) {
-
         val sb = StringBuilder()
 
         for (i in 0 until result.length()) {
             val answer = result.getJSONObject(i)
+
             var question = ""
 
             for (j in 0 until all.length()) {
@@ -676,20 +837,23 @@ override fun onActivityResult(
 
                 if (q.getInt("id") == answer.optInt("id", -1)) {
                     question = q.getString("question")
+                    break
                 }
             }
 
             val raw = answer.opt("answer")
 
-            val ans = if (raw is JSONArray)
+            val answerText = if (raw is JSONArray) {
                 (0 until raw.length()).joinToString(", ") {
-                    raw.getString(it)
+                    raw.optString(it)
                 }
-            else raw?.toString() ?: ""
+            } else {
+                raw?.toString() ?: ""
+            }
 
             sb.append(question)
                 .append("\n→ ")
-                .append(ans.ifBlank { "(dikosongkan)" })
+                .append(answerText.ifBlank { "(dikosongkan)" })
                 .append("\n")
 
             val reason = answer.optString("reason")
@@ -713,28 +877,41 @@ override fun onActivityResult(
 
         AlertDialog.Builder(this)
             .setTitle("Periksa jawaban")
-            .setView(ScrollView(this).apply {
-                addView(tv)
-            })
+            .setView(
+                ScrollView(this).apply {
+                    addView(tv)
+                }
+            )
             .setPositiveButton("Isi ke form") { _, _ ->
                 setStatus("Mengisi form...")
-                web.evaluateJavascript(
-                    "FormPintar.fill($answers)", null
-                )
+
+                val script =
+                    "if(window.FormPintar){" +
+                    "FormPintar.fill($result);" +
+                    "}else{" +
+                    "AndroidBridge.onFilled(0,1);" +
+                    "}"
+
+                web.evaluateJavascript(script, null)
             }
             .setNegativeButton("Batal", null)
             .show()
     }
 
+    // JAVASCRIPT BRIDGE
+
     inner class Bridge {
+
         @JavascriptInterface
         fun onFilled(done: Int, failed: Int) {
             runOnUiThread {
                 setStatus(
                     "$done terisi" +
-                        if (failed > 0)
+                        if (failed > 0) {
                             ", $failed gagal. Periksa manual."
-                        else ". Periksa lalu tekan Kirim sendiri."
+                        } else {
+                            ". Periksa lalu tekan Kirim sendiri."
+                        }
                 )
             }
         }
@@ -743,6 +920,7 @@ override fun onActivityResult(
     companion object {
         private const val SYSTEM = """
 Kamu membantu mengisi formulir.
+
 Jawab setiap pertanyaan secara akurat dan ringkas,
 dalam bahasa yang sama dengan pertanyaannya.
 
@@ -752,6 +930,8 @@ Aturan:
 - text: string singkat dan langsung.
 - Jangan mengarang data pribadi yang tidak diberikan.
 - Jika informasi tidak tersedia, isi answer dengan "".
+- Gunakan ID pertanyaan yang diberikan.
+- Jangan menambahkan ID pertanyaan baru.
 
 Balas HANYA dengan array JSON:
 [{"id":0,"answer":"jawaban","reason":"alasan singkat"}]
