@@ -53,11 +53,7 @@ class FloatingService : Service() {
         super.onCreate()
 
         createNotificationChannel()
-
-        startForeground(
-            notificationId,
-            createNotification()
-        )
+        startForeground(notificationId, createNotification())
 
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
 
@@ -68,10 +64,7 @@ class FloatingService : Service() {
         return (value * resources.displayMetrics.density).toInt()
     }
 
-    private fun rounded(
-        color: Int,
-        radius: Int
-    ): GradientDrawable {
+    private fun rounded(color: Int, radius: Int): GradientDrawable {
         return GradientDrawable().apply {
             setColor(color)
             cornerRadius = dp(radius).toFloat()
@@ -141,10 +134,7 @@ class FloatingService : Service() {
             clipToOutline = true
         }
 
-        menu.addView(
-            logo,
-            LinearLayout.LayoutParams(dp(52), dp(52))
-        )
+        menu.addView(logo, LinearLayout.LayoutParams(dp(52), dp(52)))
 
         root.addView(menu)
 
@@ -206,9 +196,7 @@ class FloatingService : Service() {
                 }
 
                 MotionEvent.ACTION_UP -> {
-                    if (!moved) {
-                        toggleMenu()
-                    }
+                    if (!moved) toggleMenu()
                     true
                 }
 
@@ -239,7 +227,6 @@ class FloatingService : Service() {
 
     private fun showMenuButtons() {
         val menu = menuColumn ?: return
-
         if (menu.childCount > 1) return
 
         menu.background = rounded(backgroundColor, 14)
@@ -328,15 +315,8 @@ class FloatingService : Service() {
             }
         }
 
-        header.addView(
-            title,
-            LinearLayout.LayoutParams(0, dp(38), 1f)
-        )
-
-        header.addView(
-            close,
-            LinearLayout.LayoutParams(dp(34), dp(34))
-        )
+        header.addView(title, LinearLayout.LayoutParams(0, dp(38), 1f))
+        header.addView(close, LinearLayout.LayoutParams(dp(34), dp(34)))
 
         content.addView(header)
 
@@ -578,6 +558,7 @@ class FloatingService : Service() {
         )
 
         addServiceSwitch(parent, "Jawab Otomatis", "service_answer")
+        addServiceSwitch(parent, "Lanjutkan Otomatis", "service_next")
         addServiceSwitch(parent, "Baca Halaman Penuh", "service_full_page")
         addServiceSwitch(parent, "Gulir Seperti Manusia", "service_scroll")
         addServiceSwitch(parent, "Tutor Belajar", "service_tutor")
@@ -616,7 +597,6 @@ class FloatingService : Service() {
                         )
                         .setPositiveButton("Tutup", null)
                         .show()
-
                 } catch (_: Exception) {
                     Toast.makeText(
                         this,
@@ -717,8 +697,7 @@ class FloatingService : Service() {
         }
 
         updateFloatingUi()
-
-        }
+    }
 
     private fun updateFloatingUi() {
         val root = floatingRoot ?: return
@@ -726,7 +705,7 @@ class FloatingService : Service() {
         root.requestLayout()
 
         try {
-            wm.updateViewLayout(root, windowParams)
+         wm.updateViewLayout(root, windowParams)
         } catch (_: Exception) {
         }
     }
@@ -775,5 +754,3 @@ class FloatingService : Service() {
         return null
     }
 }
-
- 
