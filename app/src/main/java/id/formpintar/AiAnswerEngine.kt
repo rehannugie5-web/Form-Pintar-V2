@@ -14,15 +14,17 @@ object AiAnswerEngine {
     private const val PREFS = "formpintar"
 
     private const val SYSTEM = """
-Kamu adalah asisten untuk menganalisis formulir.
+Kamu adalah asisten analisis formulir.
 
 Tugas:
-1. Identifikasi pertanyaan dan pilihan jawaban dari data halaman.
-2. Cocokkan jawaban dengan pilihan yang tersedia.
-3. Jangan mengarang informasi pribadi pengguna.
-4. Jika informasi tidak tersedia, berikan jawaban kosong.
-5. Jangan membuat jawaban untuk pertanyaan yang tidak terbaca.
-6. Jangan pernah meminta atau melakukan pengiriman formulir.
+1. Identifikasi pertanyaan dan pilihan jawaban.
+2. Cocokkan jawaban dengan pilihan yang benar-benar tersedia.
+3. Gunakan informasi yang diberikan pengguna jika tersedia.
+4. Jangan mengarang informasi pribadi.
+5. Jika jawaban tidak diketahui, isi answer dan control dengan string kosong.
+6. Jangan membuat jawaban untuk pertanyaan yang tidak terbaca.
+7. Jangan menganggap tombol navigasi sebagai pilihan jawaban.
+8. Jangan pernah mengirim atau menekan tombol kirim formulir.
 
 Balas hanya dengan JSON:
 {
@@ -38,9 +40,6 @@ Balas hanya dengan JSON:
 }
 """
 
-    /**
-     * Analisis harus dipanggil dari background thread.
-     */
     fun analyze(
         context: Context,
         pageData: String
@@ -48,6 +47,22 @@ Balas hanya dengan JSON:
 
         if (pageData.isBlank()) {
             throw Exception("Data halaman masih kosong.")
+        }
+
+        val page = try {
+            JSONObject(pageData)
+        } catch (_: Exception) {
+            throw Exception("Data halaman tidak valid.")
+        }
+
+        if (!page.optBoolean("detected", false)) {
+            throw Exception("Halaman belum terdeteksi sebagai Google Form.")
+        }
+
+        val content = page.optString("content", "")
+
+        if (content.isBlank()) {
+            throw Exception("Tidak ada teks halaman yang terbaca.")
         }
 
         val prefs = context.applicationContext
@@ -68,25 +83,20 @@ Balas hanya dengan JSON:
             throw Exception("API Key $provider belum diatur.")
         }
 
-        val page = try {
-            JSONObject(pageData)
-        } catch (_: Exception) {
-            throw Exception("Data halaman tidak valid.")
-        }
-
-        val content = page.optString("content", "")
-
-        if (content.isBlank()) {
-            throw Exception("Tidak ada teks halaman yang terbaca.")
-        }
-
-        val controls = page.optJSONArray("controls")
-            ?: JSONArray()
-
         val safePage = JSONObject()
-            .put("detected", page.optBoolean("detected"))
             .put("content", content.take(15000))
-            .put("controls", limitArray(controls, 8000))
+            .put(
+                "elements",
+                limitArray(page.optJSONArray("elements"), 12000)
+            )
+            .put(
+                "controls",
+                limitArray(page.optJSONArray("controls"), 10000)
+            )
+            .put(
+                "buttons",
+                limitArray(page.optJSONArray("buttons"), 4000)
+            )
 
         val ctx = prefs.getString("ctx", "").orEmpty()
 
@@ -97,7 +107,7 @@ Balas hanya dengan JSON:
                 append("\n\n")
             }
 
-            append("Data halaman formulir:\n")
+            append("Data halaman Google Form:\n")
             append(safePage.toString())
         }
 
@@ -114,10 +124,12 @@ Balas hanya dengan JSON:
     }
 
     private fun limitArray(
-        source: JSONArray,
+        source: JSONArray?,
         maxLength: Int
     ): JSONArray {
         val result = JSONArray()
+        if (source == null) return result
+
         var used = 0
 
         for (i in 0 until source.length()) {
@@ -140,10 +152,7 @@ Balas hanya dengan JSON:
     ): String {
 
         val body = JSONObject()
-            .put(
-                "model",
-                model.ifBlank { "gpt-4o-mini" }
-            )
+            .put("model", model.ifBlank { "gpt-4o-mini" })
             .put("max_tokens", 4000)
             .put(
                 "messages",
@@ -167,9 +176,8 @@ Balas hanya dengan JSON:
             "Bearer"
         )
 
-        val json = JSONObject(response)
-
-        return json.getJSONArray("choices")
+        return JSONObject(response)
+            .getJSONArray("choices")
             .getJSONObject(0)
             .getJSONObject("message")
             .optString("content", "")
@@ -236,7 +244,11 @@ Balas hanya dengan JSON:
 
         return buildString {
             for (i in 0 until parts.length()) {
-                append(parts.optJSONObject(i)?.optString("text", "").orEmpty())
+                append(
+                    parts.optJSONObject(i)
+                        ?.optString("text", "")
+                        .orEmpty()
+                )
             }
         }
     }
@@ -277,7 +289,11 @@ Balas hanya dengan JSON:
 
         return buildString {
             for (i in 0 until parts.length()) {
-                append(parts.optJSONObject(i)?.optString("text", "").orEmpty())
+                append(
+                    parts.optJSONObject(i)
+                        ?.optString("text", "")
+                        .orEmpty()
+                )
             }
         }
     }
@@ -312,10 +328,7 @@ Balas hanya dengan JSON:
                 }
 
                 "Claude" -> {
-                    connection.setRequestProperty(
-                        "x-api-key",
-                        key
-                    )
+                    connection.setRequestProperty("x-api-key", key)
                     connection.setRequestProperty(
                         "anthropic-version",
                         "2023-06-01"
@@ -371,20 +384,35 @@ Balas hanya dengan JSON:
             throw Exception("Format jawaban AI tidak valid.")
         }
 
-        val result = JSONObject(
-            cleaned.substring(start, end + 1)
-        )
+        val result = try {
+            JSONObject(cleaned.substring(start, end + 1))
+        } catch (_: Exception) {
+            throw Exception("JSON hasil AI tidak dapat dibaca.")
+        }
 
         val answers = result.optJSONArray("answers")
             ?: throw Exception("AI tidak memberikan daftar jawaban.")
 
         for (i in 0 until answers.length()) {
             val item = answers.optJSONObject(i)
-                ?: throw Exception("Format jawaban nomor ${i + 1} salah.")
+                ?: throw Exception(
+                    "Format jawaban nomor ${i + 1} salah."
+                )
 
             if (!item.has("question") || !item.has("answer")) {
-                throw Exception("Data jawaban nomor ${i + 1} tidak lengkap.")
+                throw Exception(
+                    "Data jawaban nomor ${i + 1} tidak lengkap."
+                )
             }
+
+            item.put("question", item.optString("question"))
+            item.put("answer", item.optString("answer"))
+            item.put("control", item.optString("control"))
+            item.put("reason", item.optString("reason"))
+        }
+
+        if (!result.has("notes")) {
+            result.put("notes", "")
         }
 
         return result
