@@ -1,6 +1,7 @@
 
 package id.formpintar
 
+import android.app.AlertDialog
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -17,6 +18,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.*
+import org.json.JSONObject
 import kotlin.math.abs
 
 class FloatingService : Service() {
@@ -394,7 +396,6 @@ class FloatingService : Service() {
 
         panel = content
 
-        // Izinkan input dan Spinner menerima fokus.
         windowParams.flags =
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
 
@@ -446,7 +447,6 @@ class FloatingService : Service() {
     private fun buildSetting(parent: LinearLayout) {
         addText(parent, "Pengaturan Form Pintar", 14f, purple)
         addText(parent, "Pilih penyedia AI:")
-
         addProviderSpinner(parent)
 
         addText(
@@ -585,6 +585,48 @@ class FloatingService : Service() {
         addText(parent, "Pilih AI", 13f, purple)
         addProviderSpinner(parent)
 
+        addActionButton(parent, "Aktifkan Izin Baca Halaman") {
+            val intent = Intent(
+                Settings.ACTION_ACCESSIBILITY_SETTINGS
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+            startActivity(intent)
+        }
+
+        addActionButton(parent, "Periksa Hasil Pembacaan") {
+            val data = FormAccessibilityService.latestPageData
+
+            if (data.isBlank()) {
+                Toast.makeText(
+                    this,
+                    "Belum ada halaman yang terbaca.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } else {
+                try {
+                    val content = JSONObject(data)
+                        .optString("content", "")
+
+                    AlertDialog.Builder(this)
+                        .setTitle("Hasil Pembacaan")
+                        .setMessage(
+                            content.ifBlank {
+                                "Tidak ada teks yang ditemukan."
+                            }
+                        )
+                        .setPositiveButton("Tutup", null)
+                        .show()
+
+                } catch (_: Exception) {
+                    Toast.makeText(
+                        this,
+                        "Gagal membaca hasil.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+
         serviceStatus = TextView(this).apply {
             text = if (serviceRunning) {
                 "Status: Berjalan"
@@ -604,7 +646,7 @@ class FloatingService : Service() {
 
             Toast.makeText(
                 this,
-                "Layanan diaktifkan",
+                "Status layanan diaktifkan.",
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -615,7 +657,7 @@ class FloatingService : Service() {
 
             Toast.makeText(
                 this,
-                "Layanan dihentikan",
+                "Status layanan dihentikan.",
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -642,7 +684,9 @@ class FloatingService : Service() {
             isChecked = prefs.getBoolean(key, false)
 
             setOnCheckedChangeListener { _, checked ->
-                prefs.edit().putBoolean(key, checked).apply()
+                prefs.edit()
+                    .putBoolean(key, checked)
+                    .apply()
             }
         }
 
@@ -666,7 +710,6 @@ class FloatingService : Service() {
         panel = null
         serviceStatus = null
 
-        // Kembalikan overlay ke mode tidak mengambil fokus.
         if (::windowParams.isInitialized) {
             windowParams.flags =
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -674,7 +717,8 @@ class FloatingService : Service() {
         }
 
         updateFloatingUi()
-    }
+
+        }
 
     private fun updateFloatingUi() {
         val root = floatingRoot ?: return
@@ -731,3 +775,5 @@ class FloatingService : Service() {
         return null
     }
 }
+
+ 
