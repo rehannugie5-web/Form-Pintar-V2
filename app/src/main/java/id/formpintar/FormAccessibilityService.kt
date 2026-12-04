@@ -13,19 +13,19 @@ class FormAccessibilityService : AccessibilityService() {
 
     companion object {
         @Volatile
-        var latestPageData: String = ""
+        var latestPageData = ""
 
         @Volatile
-        var isGoogleFormDetected: Boolean = false
+        var isGoogleFormDetected = false
 
         @Volatile
-        var latestPageText: String = ""
+        var latestPageText = ""
 
         @Volatile
-        var latestControls: String = "[]"
+        var latestControls = "[]"
 
         @Volatile
-        var lastReadTime: Long = 0L
+        var lastReadTime = 0L
     }
 
     private val supportedBrowsers = setOf(
@@ -35,26 +35,22 @@ class FormAccessibilityService : AccessibilityService() {
         "com.brave.browser"
     )
 
-    private val formClues = listOf(
-        "google forms",
-        "forms.gle",
+    private val strongClues = listOf(
         "docs.google.com/forms",
-        "formulir",
+        "forms.gle",
+        "google forms"
+    )
+
+    private val secondaryClues = listOf(
         "pertanyaan wajib",
         "required question",
-        "kirim",
-        "submit"
+        "formulir"
     )
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
 
-        val packageName = event.packageName
-            ?.toString()
-            ?: return
-
-        // Jangan hapus data hanya karena aplikasi lain
-        // seperti Floating UI sedang menerima event.
+        val packageName = event.packageName?.toString() ?: return
         if (packageName !in supportedBrowsers) return
 
         val root = rootInActiveWindow ?: return
@@ -65,11 +61,11 @@ class FormAccessibilityService : AccessibilityService() {
             val buttons = JSONArray()
 
             collectElements(
-                node = root,
-                elements = elements,
-                controls = controls,
-                buttons = buttons,
-                depth = 0
+                root,
+                elements,
+                controls,
+                buttons,
+                0
             )
 
             val content = buildString {
@@ -79,9 +75,7 @@ class FormAccessibilityService : AccessibilityService() {
                     val text = item.optString("text")
                     val description = item.optString("description")
 
-                    if (text.isNotBlank()) {
-                        append(text).append("\n")
-                    }
+                    if (text.isNotBlank()) append(text).append("\n")
 
                     if (
                         description.isNotBlank() &&
@@ -94,9 +88,18 @@ class FormAccessibilityService : AccessibilityService() {
 
             val lower = content.lowercase()
 
-            val detected = formClues.any {
+            val strongMatch = strongClues.any {
                 lower.contains(it)
             }
+
+            val secondaryMatch = secondaryClues.any {
+                lower.contains(it)
+            }
+
+            val detected = strongMatch ||
+                (secondaryMatch && controls.length() >= 2)
+
+            val timestamp = System.currentTimeMillis()
 
             val result = JSONObject()
                 .put("detected", detected)
@@ -105,17 +108,16 @@ class FormAccessibilityService : AccessibilityService() {
                 .put("elements", elements)
                 .put("controls", controls)
                 .put("buttons", buttons)
-                .put("timestamp", System.currentTimeMillis())
+                .put("timestamp", timestamp)
 
             latestPageText = content
             latestControls = controls.toString()
             latestPageData = result.toString()
             isGoogleFormDetected = detected
-            lastReadTime = System.currentTimeMillis()
+            lastReadTime = timestamp
 
-        } catch (e: Exception) {
-            // Pertahankan data pembacaan terakhir jika
-            // terjadi kesalahan pada event berikutnya.
+        } catch (_: Exception) {
+            // Pertahankan data terakhir jika terjadi kesalahan.
         } finally {
             root.recycle()
         }
@@ -128,31 +130,22 @@ class FormAccessibilityService : AccessibilityService() {
         buttons: JSONArray,
         depth: Int
     ) {
-        // Batasi kedalaman untuk menghindari traversal berlebihan.
-        if (depth > 40 || elements.length() > 1500) return
+        if (depth > 40 || elements.length() >= 1500) return
 
         val text = node.text?.toString()?.trim().orEmpty()
-
         val description = node.contentDescription
-            ?.toString()
-            ?.trim()
-            .orEmpty()
+            ?.toString()?.trim().orEmpty()
 
-        val className = node.className?.toString().orEmpty()
-
-        val clickable = node.isClickable
-        val checkable = node.isCheckable
-        val checked = node.isChecked
-        val editable = node.isEditable
-        val enabled = node.isEnabled
-        val scrollable = node.isScrollable
-        val focused = node.isFocused
-
-        val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val hint = if (Build.VERSION.SDK_INT >= 26) {
             node.hintText?.toString().orEmpty()
         } else {
             ""
         }
+
+        val clickable = node.isClickable
+        val checkable = node.isCheckable
+        val editable = node.isEditable
+        val enabled = node.isEnabled
 
         val bounds = Rect()
         node.getBoundsInScreen(bounds)
@@ -161,14 +154,14 @@ class FormAccessibilityService : AccessibilityService() {
             .put("text", text)
             .put("description", description)
             .put("hint", hint)
-            .put("className", className)
+            .put("className", node.className?.toString().orEmpty())
             .put("clickable", clickable)
             .put("checkable", checkable)
-            .put("checked", checked)
+            .put("checked", node.isChecked)
             .put("editable", editable)
             .put("enabled", enabled)
-            .put("scrollable", scrollable)
-            .put("focused", focused)
+            .put("scrollable", node.isScrollable)
+            .put("focused", node.isFocused)
             .put("viewId", node.viewIdResourceName ?: "")
             .put(
                 "bounds",
@@ -179,17 +172,12 @@ class FormAccessibilityService : AccessibilityService() {
                     .put("bottom", bounds.bottom)
             )
 
-        val hasContent =
-            text.isNotBlank() ||
+        val hasContent = text.isNotBlank() ||
             description.isNotBlank() ||
             hint.isNotBlank() ||
-            clickable ||
-            checkable ||
-            editable
+            clickable || checkable || editable
 
-        if (hasContent) {
-            elements.put(element)
-        }
+        if (hasContent) elements.put(element)
 
         if (clickable || checkable || editable) {
             controls.put(element)
@@ -215,17 +203,17 @@ class FormAccessibilityService : AccessibilityService() {
         }
 
         for (i in 0 until node.childCount) {
-            if (elements.length() > 1500) break
+            if (elements.length() >= 1500) break
 
             val child = node.getChild(i) ?: continue
 
             try {
                 collectElements(
-                    node = child,
-                    elements = elements,
-                    controls = controls,
-                    buttons = buttons,
-                    depth = depth + 1
+                    child,
+                    elements,
+                    controls,
+                    buttons,
+                    depth + 1
                 )
             } finally {
                 child.recycle()
@@ -234,8 +222,7 @@ class FormAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        // Jangan hapus data halaman hanya karena layanan
-        // sementara mendapat interrupt.
+        // Data terakhir tetap dipertahankan.
     }
 
     override fun onDestroy() {
