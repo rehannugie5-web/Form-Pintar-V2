@@ -25,6 +25,8 @@ import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import kotlin.concurrent.thread
+import android.content.pm.PackageManager
+import android.webkit.WebResourceRequest
 
 class MainActivity : Activity() {
 
@@ -49,11 +51,28 @@ class MainActivity : Activity() {
         (n * resources.displayMetrics.density).toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+    super.onCreate(savedInstanceState)
 
-        buildUi()
-        handleIntent(intent)
-        checkOverlayPermission()
+    buildUi()
+    requestNotificationPermission()
+    handleIntent(intent)
+    checkOverlayPermission()
+    }
+
+    private fun requestNotificationPermission() {
+    if (
+        Build.VERSION.SDK_INT >= 33 &&
+        checkSelfPermission(
+            android.Manifest.permission.POST_NOTIFICATIONS
+        ) != PackageManager.PERMISSION_GRANTED
+    ) {
+        requestPermissions(
+            arrayOf(
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ),
+            1002
+        )
+    }
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -189,26 +208,84 @@ class MainActivity : Activity() {
             addView(setBtn)
         }
 
-        web = WebView(this).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
+        
+web = WebView(this).apply {
+    settings.javaScriptEnabled = true
+    settings.domStorageEnabled = true
 
-            addJavascriptInterface(
-                Bridge(),
-                "AndroidBridge"
-            )
+    webViewClient = object : WebViewClient() {
 
-            webViewClient = object : WebViewClient() {
-                override fun onPageFinished(
-                    view: WebView,
-                    url: String?
-                ) {
-                    view.evaluateJavascript(injected, null)
-                    setStatus("Halaman selesai dimuat.")
-                }
-            }
+        private fun isTrustedPage(url: String?): Boolean {
+            if (url.isNullOrBlank()) return false
+            val uri = Uri.parse(url)
+
+            return uri.scheme == "https" &&
+                uri.host?.lowercase() == "docs.google.com" &&
+                uri.path.orEmpty().startsWith("/forms")
         }
 
+        private fun isAllowedNavigation(url: String?): Boolean {
+            if (url.isNullOrBlank()) return false
+            val uri = Uri.parse(url)
+
+            if (uri.scheme != "https") return false
+
+            val host = uri.host?.lowercase() ?: return false
+
+            return host == "forms.gle" ||
+                host == "accounts.google.com" ||
+                (
+                    host == "docs.google.com" &&
+                    uri.path.orEmpty().startsWith("/forms")
+                )
+        }
+
+        override fun shouldOverrideUrlLoading(
+            view: WebView,
+            request: WebResourceRequest
+        ): Boolean {
+            val target = request.url.toString()
+            if (isAllowedNavigation(target)) return false
+
+            setStatus("Navigasi diblokir.", true)
+            return true
+        }
+
+        override fun shouldOverrideUrlLoading(
+            view: WebView,
+            url: String
+        ): Boolean {
+            if (isAllowedNavigation(url)) return false
+
+            setStatus("Navigasi diblokir.", true)
+            return true
+        }
+
+        override fun onPageStarted(
+            view: WebView,
+            url: String?,
+            favicon: android.graphics.Bitmap?
+        ) {
+            view.removeJavascriptInterface("AndroidBridge")
+        }
+
+        override fun onPageFinished(
+            view: WebView,
+            url: String?
+        ) {
+            if (isTrustedPage(url)) {
+                view.addJavascriptInterface(
+                    Bridge(),
+                    "AndroidBridge"
+                )
+                view.evaluateJavascript(injected, null)
+                setStatus("Google Form siap dibaca.")
+            } else {
+                view.removeJavascriptInterface("AndroidBridge")
+                setStatus("Halaman bukan Google Form.")
+            }
+        }
+    }
         status = TextView(this).apply {
             setPadding(dp(12), dp(6), dp(12), dp(2))
             text = "Buka Google Form terlebih dahulu."
@@ -412,34 +489,41 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun openUrl(raw: String) {
-        val value = raw.trim()
+    private fun isFormUrl(uri: Uri): Boolean {
+    if (uri.scheme != "https") return false
 
-        if (value.isEmpty()) return
+    val host = uri.host?.lowercase() ?: return false
 
-        val url = if (
-            value.startsWith("http://") ||
-            value.startsWith("https://")
-        ) {
-            value
-        } else {
-            "https://$value"
-        }
+    return host == "forms.gle" ||
+        (
+            host == "docs.google.com" &&
+            uri.path.orEmpty().startsWith("/forms")
+        )
+}
 
-        val uri = Uri.parse(url)
+private fun openUrl(raw: String) {
+    val value = raw.trim()
 
-        if (
-            uri.scheme !in listOf("http", "https") ||
-            uri.host.isNullOrBlank()
-        ) {
-            setStatus("Link tidak valid.", true)
-            return
-        }
+    if (value.isEmpty()) return
 
-        urlField.setText(url)
-        web.loadUrl(url)
-        setStatus("Memuat Google Form...")
+    val normalized = when {
+        value.startsWith("https://") -> value
+        value.startsWith("http://") ->
+            "https://" + value.removePrefix("http://")
+        else -> "https://$value"
     }
+
+    val uri = Uri.parse(normalized)
+
+    if (!isFormUrl(uri)) {
+        setStatus("Gunakan link Google Form yang valid.", true)
+        return
+    }
+
+    urlField.setText(normalized)
+    web.loadUrl(normalized)
+    setStatus("Memuat Google Form...")
+}
 
     // PROSES AI
 
@@ -540,16 +624,18 @@ class MainActivity : Activity() {
                     }
                 }
 
-            } catch (e: Exception) {
-                solveBtn.isEnabled = true
-                setStatus(
-                    e.message ?: "Gagal membaca formulir.",
-                    true
-                )
+                                    } catch (e: Exception) {
+                runOnUiThread {
+                    solveBtn.isEnabled = true
+                    setStatus(
+                        e.message ?: "Gagal membaca formulir.",
+                        true
+                    )
+                }
             }
         }
     }
-
+    }
     private fun makePrompt(
         ctx: String,
         questions: JSONArray
@@ -563,18 +649,30 @@ class MainActivity : Activity() {
         ) + "Pertanyaan:\n$questions"
     }
 
-    private fun parseAnswers(text: String): JSONArray {
-        val cleaned = text
-            .replace("```json", "")
-            .replace("```", "")
-            .trim()
+    
+private fun parseAnswers(text: String): JSONArray {
+    val cleaned = text
+        .replace("```json", "")
+        .replace("```", "")
+        .trim()
 
-        val match = Regex("\\[[\\s\\S]*\\]")
-            .find(cleaned)
-            ?: throw Exception("Format jawaban AI tidak valid.")
+    val match = Regex("\\[[\\s\\S]*\\]")
+        .find(cleaned)
+        ?: throw Exception("Format jawaban AI tidak valid.")
 
-        return JSONArray(match.value)
+    val array = JSONArray(match.value)
+
+    for (i in 0 until array.length()) {
+        val item = array.optJSONObject(i)
+            ?: throw Exception("Format jawaban nomor ${i + 1} tidak valid.")
+
+        if (!item.has("id") || !item.has("answer")) {
+            throw Exception("Jawaban AI tidak lengkap.")
+        }
     }
+
+    return array
+}
 
     // OPENAI
 
@@ -620,7 +718,11 @@ class MainActivity : Activity() {
             .getJSONArray("choices")
             .getJSONObject(0)
             .getJSONObject("message")
-            .getString("content")
+            .optString("content", "")
+
+        if (content.isBlank()) {
+            throw Exception("OpenAI memberikan jawaban kosong.")
+        }
 
         return parseAnswers(content)
     }
@@ -684,15 +786,19 @@ class MainActivity : Activity() {
             ""
         )
 
-        val content = JSONObject(response)
-            .getJSONArray("candidates")
-            .getJSONObject(0)
-            .getJSONObject("content")
-            .getJSONArray("parts")
-            .getJSONObject(0)
-            .getString("text")
+                val content = JSONObject(response)
+    .getJSONArray("candidates")
+    .getJSONObject(0)
+    .getJSONObject("content")
+    .getJSONArray("parts")
+    .getJSONObject(0)
+    .optString("text", "")
 
-        return parseAnswers(content)
+if (content.isBlank()) {
+    throw Exception("Gemini memberikan jawaban kosong.")
+}
+
+return parseAnswers(content)
     }
 
     // CLAUDE
@@ -733,11 +839,15 @@ class MainActivity : Activity() {
         )
 
         val content = JSONObject(response)
-            .getJSONArray("content")
-            .getJSONObject(0)
-            .getString("text")
+    .getJSONArray("content")
+    .getJSONObject(0)
+    .optString("text", "")
 
-        return parseAnswers(content)
+if (content.isBlank()) {
+    throw Exception("Claude memberikan jawaban kosong.")
+}
+
+return parseAnswers(content)
     }
 
     // HTTP REQUEST
