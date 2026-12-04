@@ -11,6 +11,7 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
+import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -21,19 +22,16 @@ import kotlin.math.abs
 class FloatingService : Service() {
 
     private lateinit var wm: WindowManager
+    private lateinit var windowParams: WindowManager.LayoutParams
 
     private var floatingRoot: LinearLayout? = null
     private var menuColumn: LinearLayout? = null
     private var panel: LinearLayout? = null
-    private var floatingButton: ImageView? = null
     private var floatingChat: FloatingChat? = null
-
-    private lateinit var windowParams: WindowManager.LayoutParams
+    private var serviceStatus: TextView? = null
 
     private var menuExpanded = false
-    private var selectedMenu = ""
     private var serviceRunning = false
-    private var serviceStatus: TextView? = null
 
     private val channelId = "formpintar_service"
     private val notificationId = 1001
@@ -62,6 +60,20 @@ class FloatingService : Service() {
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
 
         showFloatingUi()
+    }
+
+    private fun dp(value: Int): Int {
+        return (value * resources.displayMetrics.density).toInt()
+    }
+
+    private fun rounded(
+        color: Int,
+        radius: Int
+    ): GradientDrawable {
+        return GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(radius).toFloat()
+        }
     }
 
     private fun createNotificationChannel() {
@@ -96,22 +108,8 @@ class FloatingService : Service() {
         }
     }
 
-    private fun dp(value: Int): Int {
-        return (value * resources.displayMetrics.density).toInt()
-    }
-
-    private fun rounded(
-        color: Int,
-        radius: Int
-    ): GradientDrawable {
-        return GradientDrawable().apply {
-            setColor(color)
-            cornerRadius = dp(radius).toFloat()
-        }
-    }
-
     private fun showFloatingUi() {
-        if (!android.provider.Settings.canDrawOverlays(this)) {
+        if (!Settings.canDrawOverlays(this)) {
             stopSelf()
             return
         }
@@ -125,7 +123,6 @@ class FloatingService : Service() {
         val menu = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            clipToPadding = false
         }
 
         val logo = ImageView(this).apply {
@@ -147,17 +144,10 @@ class FloatingService : Service() {
             LinearLayout.LayoutParams(dp(52), dp(52))
         )
 
-        root.addView(
-            menu,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        )
+        root.addView(menu)
 
         floatingRoot = root
         menuColumn = menu
-        floatingButton = logo
 
         val overlayType =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -171,7 +161,8 @@ class FloatingService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -185,9 +176,8 @@ class FloatingService : Service() {
         var touchY = 0f
         var moved = false
 
-        logo.setOnTouchListener { view, event ->
+        logo.setOnTouchListener { _, event ->
             when (event.action) {
-
                 MotionEvent.ACTION_DOWN -> {
                     startX = windowParams.x
                     startY = windowParams.y
@@ -210,7 +200,6 @@ class FloatingService : Service() {
                         windowParams.y = startY + dy
                         updateFloatingUi()
                     }
-
                     true
                 }
 
@@ -271,21 +260,18 @@ class FloatingService : Service() {
                 gravity = Gravity.CENTER
                 setPadding(dp(7), dp(12), dp(7), dp(12))
                 background = rounded(buttonColor, 9)
-                isClickable = true
 
                 setOnClickListener {
                     selectMenu(item)
                 }
             }
 
-            val params = LinearLayout.LayoutParams(
-                dp(112),
-                dp(42)
-            ).apply {
-                topMargin = dp(4)
-            }
-
-            menu.addView(button, params)
+            menu.addView(
+                button,
+                LinearLayout.LayoutParams(dp(112), dp(42)).apply {
+                    topMargin = dp(4)
+                }
+            )
         }
     }
 
@@ -302,7 +288,6 @@ class FloatingService : Service() {
 
     private fun selectMenu(name: String) {
         closePanel()
-        selectedMenu = name
         createPanel(name)
         updateFloatingUi()
     }
@@ -365,29 +350,55 @@ class FloatingService : Service() {
             )
         )
 
-        when (name) {
-            "Setting" -> buildSetting(content)
-            "AI Chat" -> buildChat(content)
-            "Calculator" -> buildCalculator(content)
-            "Translate" -> buildTranslate(content)
-            "Area" -> buildArea(content)
-            "Layanan" -> buildServices(content)
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
         }
+
+        when (name) {
+            "Setting" -> buildSetting(body)
+            "AI Chat" -> buildChat(body)
+            "Calculator" -> buildCalculator(body)
+            "Translate" -> buildTranslate(body)
+            "Area" -> buildArea(body)
+            "Layanan" -> buildServices(body)
+        }
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = false
+            addView(body)
+        }
+
+        content.addView(
+            scroll,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(420)
+            )
+        )
 
         val screenWidth = resources.displayMetrics.widthPixels
-        val availableWidth = screenWidth - dp(150)
+        val menuWidth = dp(125)
+        val availableWidth = (screenWidth - menuWidth - dp(25))
+            .coerceAtLeast(dp(120))
         val panelWidth = minOf(dp(250), availableWidth)
-            .coerceAtLeast(dp(180))
 
-        val params = LinearLayout.LayoutParams(
-            panelWidth,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply {
-            leftMargin = dp(7)
-        }
+        root.addView(
+            content,
+            LinearLayout.LayoutParams(
+                panelWidth,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                leftMargin = dp(7)
+            }
+        )
 
-        root.addView(content, params)
         panel = content
+
+        // Izinkan input dan Spinner menerima fokus.
+        windowParams.flags =
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+
+        updateFloatingUi()
     }
 
     private fun addText(
@@ -436,6 +447,17 @@ class FloatingService : Service() {
         addText(parent, "Pengaturan Form Pintar", 14f, purple)
         addText(parent, "Pilih penyedia AI:")
 
+        addProviderSpinner(parent)
+
+        addText(
+            parent,
+            "API Key dan model diatur melalui halaman utama aplikasi.",
+            11f,
+            gray
+        )
+    }
+
+    private fun addProviderSpinner(parent: LinearLayout) {
         val spinner = Spinner(this)
 
         spinner.adapter = ArrayAdapter(
@@ -444,10 +466,8 @@ class FloatingService : Service() {
             listOf("OpenAI", "Gemini", "Claude")
         )
 
-        val saved = prefs.getString("provider", "openai")
-
         spinner.setSelection(
-            when (saved) {
+            when (prefs.getString("provider", "openai")) {
                 "gemini" -> 1
                 "claude" -> 2
                 else -> 0
@@ -462,13 +482,15 @@ class FloatingService : Service() {
                     position: Int,
                     id: Long
                 ) {
-                    val value = when (position) {
+                    val provider = when (position) {
                         1 -> "gemini"
                         2 -> "claude"
                         else -> "openai"
                     }
 
-                    prefs.edit().putString("provider", value).apply()
+                    prefs.edit()
+                        .putString("provider", provider)
+                        .apply()
                 }
 
                 override fun onNothingSelected(
@@ -477,13 +499,6 @@ class FloatingService : Service() {
             }
 
         parent.addView(spinner)
-
-        addText(
-            parent,
-            "API Key dan model tetap diatur melalui halaman utama aplikasi.",
-            11f,
-            gray
-        )
     }
 
     private fun buildChat(parent: LinearLayout) {
@@ -538,7 +553,7 @@ class FloatingService : Service() {
         addText(parent, "Translate", 14f, purple)
         addText(
             parent,
-            "Panel penerjemah akan dihubungkan pada tahap berikutnya.",
+            "Fitur penerjemah akan dihubungkan pada tahap berikutnya.",
             12f,
             gray
         )
@@ -548,7 +563,7 @@ class FloatingService : Service() {
         addText(parent, "Area", 14f, purple)
         addText(
             parent,
-            "Fitur pemilihan area layar memerlukan izin dan integrasi tambahan.",
+            "Pemilihan area layar memerlukan integrasi tambahan.",
             12f,
             gray
         )
@@ -568,48 +583,7 @@ class FloatingService : Service() {
         addServiceSwitch(parent, "Tutor Belajar", "service_tutor")
 
         addText(parent, "Pilih AI", 13f, purple)
-
-        val spinner = Spinner(this)
-
-        spinner.adapter = ArrayAdapter(
-            this,
-            android.R.layout.simple_spinner_dropdown_item,
-            listOf("OpenAI", "Gemini", "Claude")
-        )
-
-        val saved = prefs.getString("provider", "openai")
-
-        spinner.setSelection(
-            when (saved) {
-                "gemini" -> 1
-                "claude" -> 2
-                else -> 0
-            }
-        )
-
-        spinner.onItemSelectedListener =
-            object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(
-                    parentView: AdapterView<*>?,
-                    view: View?,
-                    position: Int,
-                    id: Long
-                ) {
-                    val value = when (position) {
-                        1 -> "gemini"
-                        2 -> "claude"
-                        else -> "openai"
-                    }
-
-                    prefs.edit().putString("provider", value).apply()
-                }
-
-                override fun onNothingSelected(
-                    parentView: AdapterView<*>?
-                ) {}
-            }
-
-        parent.addView(spinner)
+        addProviderSpinner(parent)
 
         serviceStatus = TextView(this).apply {
             text = if (serviceRunning) {
@@ -690,8 +664,16 @@ class FloatingService : Service() {
         }
 
         panel = null
-        selectedMenu = ""
         serviceStatus = null
+
+        // Kembalikan overlay ke mode tidak mengambil fokus.
+        if (::windowParams.isInitialized) {
+            windowParams.flags =
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        }
+
+        updateFloatingUi()
     }
 
     private fun updateFloatingUi() {
@@ -740,7 +722,7 @@ class FloatingService : Service() {
         floatingRoot = null
         menuColumn = null
         panel = null
-        floatingButton = null
+        serviceStatus = null
 
         super.onDestroy()
     }
