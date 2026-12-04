@@ -1,40 +1,35 @@
 
 package id.formpintar
 
-import android.app.AlertDialog
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.Service
-import android.content.Intent
+import android.app.*
+import android.content.*
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
-import android.os.IBinder
+import android.os.*
 import android.provider.Settings
-import android.view.Gravity
-import android.view.MotionEvent
-import android.view.View
-import android.view.WindowManager
+import android.view.*
 import android.widget.*
 import org.json.JSONObject
 import kotlin.math.abs
+import kotlin.concurrent.thread
 
 class FloatingService : Service() {
 
     private lateinit var wm: WindowManager
-    private lateinit var windowParams: WindowManager.LayoutParams
+    private lateinit var params: WindowManager.LayoutParams
 
-    private var floatingRoot: LinearLayout? = null
-    private var menuColumn: LinearLayout? = null
+    private var root: LinearLayout? = null
+    private var menu: LinearLayout? = null
     private var panel: LinearLayout? = null
-    private var floatingChat: FloatingChat? = null
-    private var serviceStatus: TextView? = null
+    private var chat: FloatingChat? = null
+    private var status: TextView? = null
 
-    private var menuExpanded = false
-    private var serviceRunning = false
+    private var expanded = false
+    private var running = false
+    private var analyzing = false
 
+    private val handler = Handler(Looper.getMainLooper())
     private val channelId = "formpintar_service"
     private val notificationId = 1001
 
@@ -44,78 +39,63 @@ class FloatingService : Service() {
 
     private val purple = Color.rgb(139, 92, 246)
     private val darkPurple = Color.rgb(109, 40, 217)
-    private val backgroundColor = Color.rgb(28, 25, 40)
-    private val buttonColor = Color.rgb(45, 39, 61)
+    private val bg = Color.rgb(28, 25, 40)
+    private val buttonBg = Color.rgb(45, 39, 61)
     private val white = Color.WHITE
     private val gray = Color.rgb(161, 161, 170)
 
     override fun onCreate() {
         super.onCreate()
-
-        createNotificationChannel()
-        startForeground(notificationId, createNotification())
-
+        createNotification()
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
-
-        showFloatingUi()
+        showFloating()
     }
 
-    private fun dp(value: Int): Int {
-        return (value * resources.displayMetrics.density).toInt()
-    }
+    private fun dp(value: Int) =
+        (value * resources.displayMetrics.density).toInt()
 
-    private fun rounded(color: Int, radius: Int): GradientDrawable {
-        return GradientDrawable().apply {
+    private fun rounded(color: Int, radius: Int = 9) =
+        GradientDrawable().apply {
             setColor(color)
             cornerRadius = dp(radius).toFloat()
         }
-    }
 
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+    private fun createNotification() {
+        if (Build.VERSION.SDK_INT >= 26) {
             val channel = NotificationChannel(
                 channelId,
                 "Form Pintar",
                 NotificationManager.IMPORTANCE_LOW
             )
-
             getSystemService(NotificationManager::class.java)
                 .createNotificationChannel(channel)
         }
-    }
 
-    private fun createNotification(): Notification {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val notification = if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(this, channelId)
-                .setContentTitle("Form Pintar aktif")
-                .setContentText("Floating UI sedang berjalan")
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setOngoing(true)
-                .build()
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
-                .setContentTitle("Form Pintar aktif")
-                .setContentText("Floating UI sedang berjalan")
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setOngoing(true)
-                .build()
-        }
+        }.setContentTitle("Form Pintar aktif")
+            .setContentText("Floating UI sedang berjalan")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setOngoing(true)
+            .build()
+
+        startForeground(notificationId, notification)
     }
 
-    private fun showFloatingUi() {
+    private fun showFloating() {
         if (!Settings.canDrawOverlays(this)) {
             stopSelf()
             return
         }
 
-        val root = LinearLayout(this).apply {
+        val container = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.TOP
-            background = null
         }
 
-        val menu = LinearLayout(this).apply {
+        val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
         }
@@ -124,35 +104,29 @@ class FloatingService : Service() {
             setImageResource(R.drawable.formpintar_logo)
             scaleType = ImageView.ScaleType.FIT_CENTER
             setPadding(dp(5), dp(5), dp(5), dp(5))
-
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(darkPurple)
                 setStroke(dp(2), purple)
             }
-
             clipToOutline = true
         }
 
-        menu.addView(logo, LinearLayout.LayoutParams(dp(52), dp(52)))
+        column.addView(logo, LinearLayout.LayoutParams(dp(52), dp(52)))
+        container.addView(column)
 
-        root.addView(menu)
+        root = container
+        menu = column
 
-        floatingRoot = root
-        menuColumn = menu
+        val type = if (Build.VERSION.SDK_INT >= 26) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
 
-        val overlayType =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            } else {
-                @Suppress("DEPRECATION")
-                WindowManager.LayoutParams.TYPE_PHONE
-            }
-
-        windowParams = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            overlayType,
+        params = WindowManager.LayoutParams(
+            -2, -2, type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
@@ -171,8 +145,8 @@ class FloatingService : Service() {
         logo.setOnTouchListener { _, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    startX = windowParams.x
-                    startY = windowParams.y
+                    startX = params.x
+                    startY = params.y
                     touchX = event.rawX
                     touchY = event.rawY
                     moved = false
@@ -183,14 +157,12 @@ class FloatingService : Service() {
                     val dx = (event.rawX - touchX).toInt()
                     val dy = (event.rawY - touchY).toInt()
 
-                    if (abs(dx) > dp(5) || abs(dy) > dp(5)) {
-                        moved = true
-                    }
+                    if (abs(dx) > dp(5) || abs(dy) > dp(5)) moved = true
 
                     if (moved) {
-                        windowParams.x = startX + dx
-                        windowParams.y = startY + dy
-                        updateFloatingUi()
+                        params.x = startX + dx
+                        params.y = startY + dy
+                        update()
                     }
                     true
                 }
@@ -205,89 +177,70 @@ class FloatingService : Service() {
         }
 
         try {
-            wm.addView(root, windowParams)
+            wm.addView(container, params)
         } catch (_: Exception) {
-            floatingRoot = null
+            root = null
             stopSelf()
         }
     }
 
     private fun toggleMenu() {
-        menuExpanded = !menuExpanded
-
-        if (menuExpanded) {
-            showMenuButtons()
-        } else {
+        expanded = !expanded
+        if (expanded) showMenu() else {
             closePanel()
-            removeMenuButtons()
+            removeMenu()
         }
-
-        updateFloatingUi()
+        update()
     }
 
-    private fun showMenuButtons() {
-        val menu = menuColumn ?: return
-        if (menu.childCount > 1) return
+    private fun showMenu() {
+        val column = menu ?: return
+        if (column.childCount > 1) return
 
-        menu.background = rounded(backgroundColor, 14)
-        menu.setPadding(dp(5), dp(5), dp(5), dp(5))
+        column.background = rounded(bg, 14)
+        column.setPadding(dp(5), dp(5), dp(5), dp(5))
 
-        val items = listOf(
-            "Setting",
-            "AI Chat",
-            "Calculator",
-            "Translate",
-            "Area",
-            "Layanan"
-        )
-
-        items.forEach { item ->
-            val button = TextView(this).apply {
-                text = item
-                textSize = 12f
-                setTextColor(white)
-                gravity = Gravity.CENTER
-                setPadding(dp(7), dp(12), dp(7), dp(12))
-                background = rounded(buttonColor, 9)
-
-                setOnClickListener {
-                    selectMenu(item)
+        listOf("Setting", "AI Chat", "Calculator", "Translate", "Area", "Layanan")
+            .forEach { name ->
+                val item = TextView(this).apply {
+                    text = name
+                    textSize = 12f
+                    gravity = Gravity.CENTER
+                    setTextColor(white)
+                    background = rounded(buttonBg)
+                    setPadding(dp(7), dp(12), dp(7), dp(12))
+                    setOnClickListener { selectMenu(name) }
                 }
+
+                column.addView(
+                    item,
+                    LinearLayout.LayoutParams(dp(112), dp(42)).apply {
+                        topMargin = dp(4)
+                    }
+                )
             }
-
-            menu.addView(
-                button,
-                LinearLayout.LayoutParams(dp(112), dp(42)).apply {
-                    topMargin = dp(4)
-                }
-            )
-        }
     }
 
-    private fun removeMenuButtons() {
-        val menu = menuColumn ?: return
-
-        if (menu.childCount > 1) {
-            menu.removeViews(1, menu.childCount - 1)
+    private fun removeMenu() {
+        menu?.let {
+            if (it.childCount > 1) it.removeViews(1, it.childCount - 1)
+            it.background = null
+            it.setPadding(0, 0, 0, 0)
         }
-
-        menu.background = null
-        menu.setPadding(0, 0, 0, 0)
     }
 
     private fun selectMenu(name: String) {
         closePanel()
         createPanel(name)
-        updateFloatingUi()
     }
 
     private fun createPanel(name: String) {
-        val root = floatingRoot ?: return
+        val container = root ?: return
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(10), dp(12), dp(12))
-            background = rounded(backgroundColor, 14)
+            background = rounded(bg, 14)
         }
 
         val header = LinearLayout(this).apply {
@@ -295,42 +248,23 @@ class FloatingService : Service() {
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        val title = TextView(this).apply {
-            text = name
-            textSize = 16f
-            setTextColor(white)
+        val title = label(name, 16f).apply {
             typeface = android.graphics.Typeface.DEFAULT_BOLD
         }
 
-        val close = TextView(this).apply {
-            text = "×"
-            textSize = 25f
-            setTextColor(white)
+        val close = label("×", 25f).apply {
             gravity = Gravity.CENTER
-            background = rounded(buttonColor, 8)
-
-            setOnClickListener {
-                closePanel()
-                updateFloatingUi()
-            }
+            background = rounded(buttonBg)
+            setOnClickListener { closePanel() }
         }
 
         header.addView(title, LinearLayout.LayoutParams(0, dp(38), 1f))
         header.addView(close, LinearLayout.LayoutParams(dp(34), dp(34)))
-
         content.addView(header)
 
-        val divider = View(this).apply {
+        content.addView(View(this).apply {
             setBackgroundColor(Color.rgb(75, 65, 95))
-        }
-
-        content.addView(
-            divider,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(1)
-            )
-        )
+        }, LinearLayout.LayoutParams(-1, dp(1)))
 
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -345,41 +279,35 @@ class FloatingService : Service() {
             "Layanan" -> buildServices(body)
         }
 
-        val scroll = ScrollView(this).apply {
-            isFillViewport = false
-            addView(body)
-        }
-
         content.addView(
-            scroll,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(420)
-            )
+            ScrollView(this).apply { addView(body) },
+            LinearLayout.LayoutParams(-1, dp(420))
         )
 
-        val screenWidth = resources.displayMetrics.widthPixels
-        val menuWidth = dp(125)
-        val availableWidth = (screenWidth - menuWidth - dp(25))
-            .coerceAtLeast(dp(120))
-        val panelWidth = minOf(dp(250), availableWidth)
+        val available = resources.displayMetrics.widthPixels - dp(150)
+        val width = minOf(dp(250), available.coerceAtLeast(dp(120)))
 
-        root.addView(
+        container.addView(
             content,
-            LinearLayout.LayoutParams(
-                panelWidth,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
+            LinearLayout.LayoutParams(width, -2).apply {
                 leftMargin = dp(7)
             }
         )
 
         panel = content
+        params.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        update()
+    }
 
-        windowParams.flags =
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-
-        updateFloatingUi()
+    private fun label(
+        text: String,
+        size: Float = 13f,
+        color: Int = white
+    ) = TextView(this).apply {
+        this.text = text
+        textSize = size
+        setTextColor(color)
+        setPadding(0, dp(8), 0, dp(8))
     }
 
     private fun addText(
@@ -388,37 +316,24 @@ class FloatingService : Service() {
         size: Float = 13f,
         color: Int = white
     ) {
-        val view = TextView(this).apply {
-            this.text = text
-            textSize = size
-            setTextColor(color)
-            setPadding(0, dp(8), 0, dp(8))
-        }
-
-        parent.addView(view)
+        parent.addView(label(text, size, color))
     }
 
-    private fun addActionButton(
+    private fun addButton(
         parent: LinearLayout,
         text: String,
         action: () -> Unit
     ) {
-        val button = TextView(this).apply {
-            this.text = text
-            textSize = 13f
-            setTextColor(white)
+        val button = label(text).apply {
             gravity = Gravity.CENTER
-            background = rounded(darkPurple, 9)
+            background = rounded(darkPurple)
             setPadding(dp(10), dp(10), dp(10), dp(10))
             setOnClickListener { action() }
         }
 
         parent.addView(
             button,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(42)
-            ).apply {
+            LinearLayout.LayoutParams(-1, dp(42)).apply {
                 topMargin = dp(6)
             }
         )
@@ -428,7 +343,6 @@ class FloatingService : Service() {
         addText(parent, "Pengaturan Form Pintar", 14f, purple)
         addText(parent, "Pilih penyedia AI:")
         addProviderSpinner(parent)
-
         addText(
             parent,
             "API Key dan model diatur melalui halaman utama aplikasi.",
@@ -439,7 +353,6 @@ class FloatingService : Service() {
 
     private fun addProviderSpinner(parent: LinearLayout) {
         val spinner = Spinner(this)
-
         spinner.adapter = ArrayAdapter(
             this,
             android.R.layout.simple_spinner_dropdown_item,
@@ -462,20 +375,11 @@ class FloatingService : Service() {
                     position: Int,
                     id: Long
                 ) {
-                    val provider = when (position) {
-                        1 -> "gemini"
-                        2 -> "claude"
-                        else -> "openai"
-                    }
-
-                    prefs.edit()
-                        .putString("provider", provider)
-                        .apply()
+                    val provider = listOf("openai", "gemini", "claude")[position]
+                    prefs.edit().putString("provider", provider).apply()
                 }
 
-                override fun onNothingSelected(
-                    parentView: AdapterView<*>?
-                ) {}
+                override fun onNothingSelected(parentView: AdapterView<*>?) {}
             }
 
         parent.addView(spinner)
@@ -483,10 +387,7 @@ class FloatingService : Service() {
 
     private fun buildChat(parent: LinearLayout) {
         addText(parent, "Asisten AI Form Pintar siap membantu.")
-
-        addActionButton(parent, "Buka AI Chat") {
-            openChat()
-        }
+        addButton(parent, "Buka AI Chat") { openChat() }
     }
 
     private fun buildCalculator(parent: LinearLayout) {
@@ -506,19 +407,14 @@ class FloatingService : Service() {
             setHintTextColor(gray)
         }
 
-        val result = TextView(this).apply {
-            text = "Hasil: -"
-            textSize = 15f
-            setTextColor(white)
-        }
+        val result = label("Hasil: -", 15f)
 
         parent.addView(first)
         parent.addView(second)
 
-        addActionButton(parent, "Hitung Penjumlahan") {
+        addButton(parent, "Hitung Penjumlahan") {
             val a = first.text.toString().toDoubleOrNull()
             val b = second.text.toString().toDoubleOrNull()
-
             result.text = if (a != null && b != null) {
                 "Hasil: ${a + b}"
             } else {
@@ -531,121 +427,81 @@ class FloatingService : Service() {
 
     private fun buildTranslate(parent: LinearLayout) {
         addText(parent, "Translate", 14f, purple)
-        addText(
-            parent,
-            "Fitur penerjemah akan dihubungkan pada tahap berikutnya.",
-            12f,
-            gray
-        )
+        addText(parent, "Fitur penerjemah akan dihubungkan pada tahap berikutnya.", 12f, gray)
     }
 
     private fun buildArea(parent: LinearLayout) {
         addText(parent, "Area", 14f, purple)
-        addText(
-            parent,
-            "Pemilihan area layar memerlukan integrasi tambahan.",
-            12f,
-            gray
-        )
+        addText(parent, "Pemilihan area layar memerlukan integrasi tambahan.", 12f, gray)
     }
 
     private fun buildServices(parent: LinearLayout) {
-        addText(
-            parent,
-            "Aktifkan layanan yang ingin digunakan.",
-            12f,
-            gray
-        )
+        addText(parent, "Aktifkan layanan yang ingin digunakan.", 12f, gray)
 
-        addServiceSwitch(parent, "Jawab Otomatis", "service_answer")
-        addServiceSwitch(parent, "Lanjutkan Otomatis", "service_next")
-        addServiceSwitch(parent, "Baca Halaman Penuh", "service_full_page")
-        addServiceSwitch(parent, "Gulir Seperti Manusia", "service_scroll")
-        addServiceSwitch(parent, "Tutor Belajar", "service_tutor")
+        listOf(
+            "Jawab Otomatis" to "service_answer",
+            "Lanjutkan Otomatis" to "service_next",
+            "Baca Halaman Penuh" to "service_full_page",
+            "Gulir Seperti Manusia" to "service_scroll",
+            "Tutor Belajar" to "service_tutor"
+        ).forEach { (name, key) ->
+            addServiceSwitch(parent, name, key)
+        }
 
         addText(parent, "Pilih AI", 13f, purple)
         addProviderSpinner(parent)
 
-        addActionButton(parent, "Aktifkan Izin Baca Halaman") {
-            val intent = Intent(
-                Settings.ACTION_ACCESSIBILITY_SETTINGS
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-
-            startActivity(intent)
+        addButton(parent, "Aktifkan Izin Baca Halaman") {
+            startActivity(
+                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
         }
 
-        addActionButton(parent, "Periksa Hasil Pembacaan") {
+        addButton(parent, "Periksa Hasil Pembacaan") {
             val data = FormAccessibilityService.latestPageData
 
             if (data.isBlank()) {
-                Toast.makeText(
-                    this,
-                    "Belum ada halaman yang terbaca.",
-                    Toast.LENGTH_SHORT
-                ).show()
+                toast("Belum ada halaman yang terbaca.")
             } else {
-                try {
-                    val content = JSONObject(data)
-                        .optString("content", "")
-
-                    AlertDialog.Builder(this)
-                        .setTitle("Hasil Pembacaan")
-                        .setMessage(
-                            content.ifBlank {
-                                "Tidak ada teks yang ditemukan."
-                            }
-                        )
-                        .setPositiveButton("Tutup", null)
-                        .show()
+                val content = try {
+                    JSONObject(data).optString("content", "")
                 } catch (_: Exception) {
-                    Toast.makeText(
-                        this,
-                        "Gagal membaca hasil.",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    ""
                 }
+                showMessage("Hasil Pembacaan", content.ifBlank {
+                    "Tidak ada teks yang ditemukan."
+                })
             }
         }
 
-        serviceStatus = TextView(this).apply {
-            text = if (serviceRunning) {
-                "Status: Berjalan"
-            } else {
-                "Status: Berhenti"
-            }
-            textSize = 12f
-            setTextColor(gray)
-            setPadding(0, dp(8), 0, dp(4))
+        addButton(parent, "Analisis Halaman dengan AI") {
+            analyzePage()
         }
 
-        parent.addView(serviceStatus)
+        status = label(
+            if (running) "Status: Berjalan" else "Status: Berhenti",
+            12f,
+            gray
+        )
+        parent.addView(status)
 
-        addActionButton(parent, "START") {
-            serviceRunning = true
-            serviceStatus?.text = "Status: Berjalan"
-
-            Toast.makeText(
-                this,
-                "Status layanan diaktifkan.",
-                Toast.LENGTH_SHORT
-            ).show()
+        addButton(parent, "START") {
+            running = true
+            status?.text = "Status: Berjalan"
+            toast("Status layanan diaktifkan.")
         }
 
-        addActionButton(parent, "STOP") {
-            serviceRunning = false
-            serviceStatus?.text = "Status: Berhenti"
-
-            Toast.makeText(
-                this,
-                "Status layanan dihentikan.",
-                Toast.LENGTH_SHORT
-            ).show()
+        addButton(parent, "STOP") {
+            running = false
+            status?.text = "Status: Berhenti"
+            toast("Status layanan dihentikan.")
         }
     }
 
     private fun addServiceSwitch(
         parent: LinearLayout,
-        label: String,
+        name: String,
         key: String
     ) {
         val row = LinearLayout(this).apply {
@@ -654,72 +510,145 @@ class FloatingService : Service() {
             setPadding(0, dp(5), 0, dp(5))
         }
 
-        val text = TextView(this).apply {
-            this.text = label
-            textSize = 12f
-            setTextColor(white)
-        }
-
-        val toggle = Switch(this).apply {
-            isChecked = prefs.getBoolean(key, false)
-
-            setOnCheckedChangeListener { _, checked ->
-                prefs.edit()
-                    .putBoolean(key, checked)
-                    .apply()
-            }
-        }
-
         row.addView(
-            text,
+            label(name, 12f),
             LinearLayout.LayoutParams(0, dp(42), 1f)
         )
 
-        row.addView(toggle)
+        row.addView(Switch(this).apply {
+            isChecked = prefs.getBoolean(key, false)
+            setOnCheckedChangeListener { _, checked ->
+                prefs.edit().putBoolean(key, checked).apply()
+            }
+        })
+
         parent.addView(row)
     }
 
-    private fun closePanel() {
-        val root = floatingRoot
-        val currentPanel = panel
-
-        if (root != null && currentPanel != null) {
-            root.removeView(currentPanel)
+    private fun analyzePage() {
+        if (analyzing) {
+            toast("Analisis sedang berjalan.")
+            return
         }
 
-        panel = null
-        serviceStatus = null
+        if (!FormAccessibilityService.isGoogleFormDetected) {
+            toast("Halaman Google Form belum terdeteksi.")
+            return
+        }
 
-        if (::windowParams.isInitialized) {
-            windowParams.flags =
+        val data = FormAccessibilityService.latestPageData
+        if (data.isBlank()) {
+            toast("Data halaman masih kosong.")
+            return
+        }
+
+        analyzing = true
+        toast("AI sedang menganalisis halaman...")
+
+        thread {
+            try {
+                val result = AiAnswerEngine.analyze(this@FloatingService, data)
+
+                handler.post {
+                    analyzing = false
+                    if (root != null) showAnalysisResult(result)
+                }
+            } catch (e: Exception) {
+                handler.post {
+                    analyzing = false
+                    if (root != null) {
+                        showMessage(
+                            "Analisis Gagal",
+                            e.message ?: "Terjadi kesalahan."
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showAnalysisResult(result: JSONObject) {
+        val answers = result.optJSONArray("answers")
+        val notes = result.optString("notes", "")
+        val output = StringBuilder()
+
+        if (answers != null) {
+            for (i in 0 until answers.length()) {
+                val item = answers.optJSONObject(i) ?: continue
+
+                output.append("Pertanyaan ${i + 1}\n")
+                output.append(item.optString("question", "Tidak terbaca"))
+                output.append("\n\nJawaban:\n")
+                output.append(item.optString("answer", "Belum tersedia"))
+
+                val control = item.optString("control", "")
+                if (control.isNotBlank()) {
+                    output.append("\n\nPilihan: $control")
+                }
+
+                val reason = item.optString("reason", "")
+                if (reason.isNotBlank()) {
+                    output.append("\nAlasan: $reason")
+                }
+
+                output.append("\n\n--------------------\n\n")
+            }
+        }
+
+        if (notes.isNotBlank()) {
+            output.append("\nCatatan AI:\n$notes")
+        }
+
+        showMessage(
+            "Hasil Analisis AI",
+            output.toString().ifBlank { "AI belum menemukan jawaban." }
+        )
+    }
+
+    private fun showMessage(title: String, message: String) {
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setPositiveButton("Tutup", null)
+            .show()
+    }
+
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun closePanel() {
+        panel?.let { root?.removeView(it) }
+        panel = null
+        status = null
+
+        if (::params.isInitialized) {
+            params.flags =
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
         }
 
-        updateFloatingUi()
+        update()
     }
 
-    private fun updateFloatingUi() {
-        val root = floatingRoot ?: return
-
-        root.requestLayout()
-
-        try {
-         wm.updateViewLayout(root, windowParams)
-        } catch (_: Exception) {
+    private fun update() {
+        root?.let {
+            it.requestLayout()
+            try {
+                wm.updateViewLayout(it, params)
+            } catch (_: Exception) {
+            }
         }
     }
 
     private fun openChat() {
-        if (floatingChat == null) {
-            floatingChat = FloatingChat(this)
-        }
+        if (chat == null) chat = FloatingChat(this)
 
         try {
-            floatingChat?.show()
+            chat?.show()
         } catch (_: Exception) {
-            floatingChat?.dismiss()
-            floatingChat = null
+            chat?.dismiss()
+            chat = null
         }
     }
 
@@ -727,30 +656,26 @@ class FloatingService : Service() {
         intent: Intent?,
         flags: Int,
         startId: Int
-    ): Int {
-        return START_STICKY
-    }
+    ) = START_STICKY
 
     override fun onDestroy() {
-        floatingChat?.dismiss()
-        floatingChat = null
+        chat?.dismiss()
+        chat = null
 
-        floatingRoot?.let {
+        root?.let {
             try {
                 wm.removeView(it)
             } catch (_: Exception) {
             }
         }
 
-        floatingRoot = null
-        menuColumn = null
+        root = null
+        menu = null
         panel = null
-        serviceStatus = null
+        status = null
 
         super.onDestroy()
     }
 
-    override fun onBind(intent: Intent?): IBinder? {
-        return null
-    }
+    override fun onBind(intent: Intent?): IBinder? = null
 }
