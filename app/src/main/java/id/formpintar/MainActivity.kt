@@ -285,8 +285,8 @@ web = WebView(this).apply {
                 setStatus("Halaman bukan Google Form.")
             }
         }
-            } 
-    }
+    } 
+}
 
     status = TextView(this).apply {
         setPadding(dp(12), dp(6), dp(12), dp(2))
@@ -636,7 +636,6 @@ private fun openUrl(raw: String) {
                 }
             }
         }
-    }
     }
     private fun makePrompt(
         ctx: String,
