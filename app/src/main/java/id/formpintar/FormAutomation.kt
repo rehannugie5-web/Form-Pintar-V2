@@ -3,6 +3,7 @@ package id.formpintar
 
 import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityNodeInfo
+import android.content.Context
 
 object FormAutomation {
 
@@ -23,65 +24,131 @@ object FormAutomation {
     ): Boolean {
         return service.getSharedPreferences(
             "formpintar",
-            android.content.Context.MODE_PRIVATE
+            Context.MODE_PRIVATE
         ).getBoolean(key, false)
     }
 
-    private fun clickNode(
-        node: AccessibilityNodeInfo?
+    private fun normalize(value: String): String {
+        return value.trim()
+            .lowercase()
+            .replace(Regex("\\s+"), " ")
+    }
+
+    private fun getNodeText(
+        node: AccessibilityNodeInfo
+    ): String {
+        val text = node.text?.toString().orEmpty()
+        val description =
+            node.contentDescription?.toString().orEmpty()
+
+        return normalize("$text $description")
+    }
+
+    private fun containsSubmitLabel(
+        node: AccessibilityNodeInfo
     ): Boolean {
-        var current = node ?: return false
+        val text = getNodeText(node)
 
-        while (true) {
-            if (current.isEnabled && current.isClickable) {
-                return current.performAction(
-                    AccessibilityNodeInfo.ACTION_CLICK
-                )
-            }
-
-            val parent = current.parent ?: return false
-
-            if (current !== node) {
-                current.recycle()
-            }
-
-            current = parent
+        return submitLabels.any { label ->
+            text.contains(label)
         }
     }
 
+    /*
+     * Klik node atau parent yang bisa diklik.
+     * Parent yang diperoleh selama penelusuran
+     * dibersihkan setelah digunakan.
+     */
+    private fun clickNode(
+        node: AccessibilityNodeInfo,
+        rejectSubmit: Boolean = true
+    ): Boolean {
+
+        var current = node
+        var ownsCurrent = false
+
+        try {
+            while (true) {
+
+                if (
+                    rejectSubmit &&
+                    containsSubmitLabel(current)
+                ) {
+                    return false
+                }
+
+                if (
+                    current.isEnabled &&
+                    current.isClickable
+                ) {
+                    return current.performAction(
+                        AccessibilityNodeInfo.ACTION_CLICK
+                    )
+                }
+
+                val parent = current.parent ?: return false
+
+                if (ownsCurrent) {
+                    current.recycle()
+                }
+
+                current = parent
+                ownsCurrent = true
+            }
+        } finally {
+            if (ownsCurrent) {
+                current.recycle()
+            }
+        }
+    }
+
+    /*
+     * Mencari teks pada halaman dan menekan
+     * node yang cocok.
+     */
     private fun findAndClick(
         service: AccessibilityService,
         labels: List<String>,
-        rejectSubmit: Boolean = false
+        rejectSubmit: Boolean = true,
+        exactMatch: Boolean = false
     ): Boolean {
+
         val root = service.rootInActiveWindow ?: return false
 
         try {
             for (label in labels) {
-                val nodes = root.findAccessibilityNodeInfosByText(label)
+
+                val nodes =
+                    root.findAccessibilityNodeInfosByText(label)
 
                 for (node in nodes) {
                     try {
-                        val text = (
-                            node.text?.toString() ?: ""
-                        ).lowercase()
+                        val nodeText = getNodeText(node)
+                        val target = normalize(label)
 
-                        val description = (
-                            node.contentDescription?.toString() ?: ""
-                        ).lowercase()
+                        val matched = if (exactMatch) {
+                            nodeText == target ||
+                                nodeText == normalize(
+                                    node.text?.toString().orEmpty()
+                                ) &&
+                                normalize(
+                                    node.text?.toString().orEmpty()
+                                ) == target
+                        } else {
+                            nodeText.contains(target)
+                        }
 
-                        val combined = "$text $description"
+                        if (!matched) continue
 
                         if (
-                            rejectSubmit &&
-                            submitLabels.any { combined.contains(it) }
+                            clickNode(
+                                node,
+                                rejectSubmit
+                            )
                         ) {
-                            continue
-                        }
-
-                        if (clickNode(node)) {
                             return true
                         }
+
                     } finally {
                         node.recycle()
                     }
@@ -89,16 +156,21 @@ object FormAutomation {
             }
 
             return false
+
         } finally {
             root.recycle()
         }
     }
 
-    // Memilih opsi jawaban berdasarkan teks yang cocok.
+    /*
+     * Memilih opsi berdasarkan teks yang cocok.
+     * Jawaban harus cocok dengan teks opsi.
+     */
     fun selectOption(
         service: AccessibilityService,
         answer: String
     ): Boolean {
+
         if (!isEnabled(service, "service_answer")) {
             return false
         }
@@ -106,53 +178,65 @@ object FormAutomation {
         if (answer.isBlank()) return false
 
         return findAndClick(
-            service,
-            listOf(answer.trim())
+            service = service,
+            labels = listOf(answer.trim()),
+            rejectSubmit = true,
+            exactMatch = true
         )
     }
 
-    // Melanjutkan ke halaman berikutnya.
+    /*
+     * Melanjutkan ke halaman berikutnya.
+     * Tidak pernah dimaksudkan untuk menekan
+     * tombol Kirim atau Submit.
+     */
     fun continueNextPage(
         service: AccessibilityService
     ): Boolean {
+
         if (!isEnabled(service, "service_next")) {
             return false
         }
 
         return findAndClick(
-            service,
-            nextLabels,
-            rejectSubmit = true
+            service = service,
+            labels = nextLabels,
+            rejectSubmit = true,
+            exactMatch = false
         )
     }
 
-    // Memeriksa apakah tombol berikutnya tersedia.
+    /*
+     * Memeriksa apakah tombol Berikutnya tersedia.
+     */
     fun hasNextButton(
         service: AccessibilityService
     ): Boolean {
+
         val root = service.rootInActiveWindow ?: return false
 
         try {
             for (label in nextLabels) {
-                val nodes = root.findAccessibilityNodeInfosByText(label)
+
+                val nodes =
+                    root.findAccessibilityNodeInfosByText(label)
 
                 for (node in nodes) {
                     try {
-                        val text = (
-                            node.text?.toString() ?: ""
-                        ).lowercase()
+                        val text = getNodeText(node)
 
-                        val description = (
-                            node.contentDescription?.toString() ?: ""
-                        ).lowercase()
+                        val matched = text.contains(
+                            normalize(label)
+                        )
 
                         if (
-                            (text.contains(label) ||
-                                description.contains(label)) &&
-                            node.isEnabled
+                            matched &&
+                            node.isEnabled &&
+                            !containsSubmitLabel(node)
                         ) {
                             return true
                         }
+
                     } finally {
                         node.recycle()
                     }
@@ -160,6 +244,7 @@ object FormAutomation {
             }
 
             return false
+
         } finally {
             root.recycle()
         }
