@@ -41,15 +41,12 @@ class FloatingChat(private val context: Context) {
     private fun dp(value: Int): Int =
         (value * context.resources.displayMetrics.density).toInt()
 
-    // TAMPILAN CHAT
-
     fun show() {
         if (chatView != null) return
 
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(12), dp(12), dp(12))
-
             background = GradientDrawable().apply {
                 setColor(Color.WHITE)
                 cornerRadius = dp(18).toFloat()
@@ -70,16 +67,13 @@ class FloatingChat(private val context: Context) {
 
         val close = Button(context).apply {
             text = "X"
-            setOnClickListener {
-                dismiss()
-            }
+            setOnClickListener { dismiss() }
         }
 
         header.addView(
             title,
             LinearLayout.LayoutParams(0, dp(48), 1f)
         )
-
         header.addView(close)
 
         messagesView = TextView(context).apply {
@@ -100,13 +94,10 @@ class FloatingChat(private val context: Context) {
 
         sendButton = Button(context).apply {
             text = "Kirim"
-            setOnClickListener {
-                sendMessage()
-            }
+            setOnClickListener { sendMessage() }
         }
 
         root.addView(header)
-
         root.addView(
             scroll,
             LinearLayout.LayoutParams(
@@ -115,7 +106,6 @@ class FloatingChat(private val context: Context) {
                 1f
             )
         )
-
         root.addView(input)
         root.addView(sendButton)
 
@@ -140,27 +130,26 @@ class FloatingChat(private val context: Context) {
         }
 
         chatView = root
-        wm.addView(root, params)
+
+        try {
+            wm.addView(root, params)
+        } catch (e: Exception) {
+            chatView = null
+            messagesView = null
+            input = null
+            sendButton = null
+        }
     }
 
     private fun addMessage(text: String) {
         messagesView?.append("\n\n$text")
     }
 
-    // KIRIM PESAN
-
     private fun sendMessage() {
-        val question = input?.text
-            ?.toString()
-            ?.trim()
-            ?: ""
-
+        val question = input?.text?.toString()?.trim() ?: ""
         if (question.isEmpty()) return
 
-        val provider = prefs.getString(
-            "provider",
-            "openai"
-        ) ?: "openai"
+        val provider = prefs.getString("provider", "openai") ?: "openai"
 
         val keyName = when (provider) {
             "gemini" -> "gemini_key"
@@ -171,11 +160,12 @@ class FloatingChat(private val context: Context) {
         val key = prefs.getString(keyName, "") ?: ""
 
         if (key.isBlank()) {
-            addMessage(
-                "Masukkan API Key $provider melalui Atur AI."
-            )
+            addMessage("Masukkan API Key $provider melalui Atur AI.")
             return
         }
+
+        val model = prefs.getString("model", "") ?: ""
+        val ctx = prefs.getString("ctx", "") ?: ""
 
         input?.setText("")
         sendButton?.isEnabled = false
@@ -183,30 +173,31 @@ class FloatingChat(private val context: Context) {
         addMessage("Kamu: $question")
         addMessage("AI sedang berpikir...")
 
-        val model = prefs.getString("model", "") ?: ""
-        val ctx = prefs.getString("ctx", "") ?: ""
-
         history.add("user" to question)
 
-        // Batasi riwayat percakapan.
         while (history.size > 20) {
             history.removeAt(0)
+            if (history.firstOrNull()?.first == "assistant") {
+                history.removeAt(0)
+            }
         }
 
         thread {
             try {
                 val answer = when (provider) {
-                    "gemini" ->
-                        callGemini(key, model, ctx)
-
-                    "claude" ->
-                        callClaude(key, model, ctx)
-
-                    else ->
-                        callOpenAI(key, model, ctx)
+                    "gemini" -> callGemini(key, model, ctx)
+                    "claude" -> callClaude(key, model, ctx)
+                    else -> callOpenAI(key, model, ctx)
                 }
 
                 history.add("assistant" to answer)
+
+                while (history.size > 20) {
+                    history.removeAt(0)
+                    if (history.firstOrNull()?.first == "assistant") {
+                        history.removeAt(0)
+                    }
+                }
 
                 mainHandler.post {
                     addMessage("AI: $answer")
@@ -214,25 +205,21 @@ class FloatingChat(private val context: Context) {
                 }
 
             } catch (e: Exception) {
-
-                if (history.isNotEmpty()) {
+                if (history.lastOrNull()?.first == "user" &&
+                    history.lastOrNull()?.second == question
+                ) {
                     history.removeAt(history.lastIndex)
                 }
 
                 mainHandler.post {
                     addMessage(
-                        "Gagal: ${
-                            e.message ?: "Koneksi bermasalah"
-                        }"
+                        "Gagal: ${e.message ?: "Koneksi bermasalah"}"
                     )
-
                     sendButton?.isEnabled = true
                 }
             }
         }
     }
-
-    // PROMPT AI
 
     private fun makePrompt(ctx: String): String {
         val prompt = StringBuilder()
@@ -252,14 +239,11 @@ class FloatingChat(private val context: Context) {
         return prompt.toString()
     }
 
-    // OPENAI
-
     private fun callOpenAI(
         key: String,
         model: String,
         ctx: String
     ): String {
-
         val messages = JSONArray()
 
         messages.put(
@@ -277,10 +261,7 @@ class FloatingChat(private val context: Context) {
         }
 
         val body = JSONObject()
-            .put(
-                "model",
-                model.ifBlank { "gpt-4o-mini" }
-            )
+            .put("model", model.ifBlank { "gpt-4o-mini" })
             .put("max_tokens", 2000)
             .put("messages", messages)
 
@@ -291,21 +272,21 @@ class FloatingChat(private val context: Context) {
             "Bearer"
         )
 
-        return JSONObject(response)
+        val result = JSONObject(response)
             .getJSONArray("choices")
             .getJSONObject(0)
             .getJSONObject("message")
-            .getString("content")
-    }
+            .optString("content", "")
 
-    // GEMINI
+        if (result.isBlank()) throw Exception("Jawaban OpenAI kosong.")
+        return result
+    }
 
     private fun callGemini(
         key: String,
         model: String,
         ctx: String
     ): String {
-
         val contents = JSONArray()
 
         history.forEach { (role, content) ->
@@ -330,10 +311,7 @@ class FloatingChat(private val context: Context) {
                 JSONObject().put(
                     "parts",
                     JSONArray().put(
-                        JSONObject().put(
-                            "text",
-                            makePrompt(ctx)
-                        )
+                        JSONObject().put("text", makePrompt(ctx))
                     )
                 )
             )
@@ -343,9 +321,7 @@ class FloatingChat(private val context: Context) {
                 JSONObject().put("maxOutputTokens", 2000)
             )
 
-        val selectedModel = model.ifBlank {
-            "gemini-2.5-flash"
-        }
+        val selectedModel = model.ifBlank { "gemini-2.5-flash" }
 
         val encodedKey = URLEncoder.encode(
             key,
@@ -354,31 +330,29 @@ class FloatingChat(private val context: Context) {
 
         val response = request(
             "https://generativelanguage.googleapis.com/v1beta/models/" +
-                selectedModel +
-                ":generateContent?key=" +
-                encodedKey,
+                selectedModel + ":generateContent?key=" + encodedKey,
             "",
             body,
             ""
         )
 
-        return JSONObject(response)
+        val result = JSONObject(response)
             .getJSONArray("candidates")
             .getJSONObject(0)
             .getJSONObject("content")
             .getJSONArray("parts")
             .getJSONObject(0)
-            .getString("text")
-    }
+            .optString("text", "")
 
-    // CLAUDE
+        if (result.isBlank()) throw Exception("Jawaban Gemini kosong.")
+        return result
+    }
 
     private fun callClaude(
         key: String,
         model: String,
         ctx: String
     ): String {
-
         val messages = JSONArray()
 
         history.forEach { (role, content) ->
@@ -392,9 +366,7 @@ class FloatingChat(private val context: Context) {
         val body = JSONObject()
             .put(
                 "model",
-                model.ifBlank {
-                    "claude-sonnet-4-5-20250929"
-                }
+                model.ifBlank { "claude-sonnet-4-5-20250929" }
             )
             .put("max_tokens", 2000)
             .put("system", makePrompt(ctx))
@@ -407,13 +379,14 @@ class FloatingChat(private val context: Context) {
             "Claude"
         )
 
-        return JSONObject(response)
+        val result = JSONObject(response)
             .getJSONArray("content")
             .getJSONObject(0)
-            .getString("text")
-    }
+            .optString("text", "")
 
-    // HTTP REQUEST
+        if (result.isBlank()) throw Exception("Jawaban Claude kosong.")
+        return result
+    }
 
     private fun request(
         url: String,
@@ -421,7 +394,6 @@ class FloatingChat(private val context: Context) {
         body: JSONObject,
         authType: String
     ): String {
-
         val connection =
             URL(url).openConnection() as HttpURLConnection
 
@@ -437,19 +409,13 @@ class FloatingChat(private val context: Context) {
             )
 
             when (authType) {
-                "Bearer" -> {
-                    connection.setRequestProperty(
-                        "Authorization",
-                        "Bearer $key"
-                    )
-                }
+                "Bearer" -> connection.setRequestProperty(
+                    "Authorization",
+                    "Bearer $key"
+                )
 
                 "Claude" -> {
-                    connection.setRequestProperty(
-                        "x-api-key",
-                        key
-                    )
-
+                    connection.setRequestProperty("x-api-key", key)
                     connection.setRequestProperty(
                         "anthropic-version",
                         "2023-06-01"
@@ -459,9 +425,7 @@ class FloatingChat(private val context: Context) {
 
             connection.outputStream.use {
                 it.write(
-                    body.toString().toByteArray(
-                        StandardCharsets.UTF_8
-                    )
+                    body.toString().toByteArray(StandardCharsets.UTF_8)
                 )
             }
 
@@ -479,19 +443,14 @@ class FloatingChat(private val context: Context) {
                 .use { it.readText() }
 
             if (code !in 200..299) {
-                throw Exception(
-                    "API Error $code: ${response.take(300)}"
-                )
+                throw Exception("API Error $code: ${response.take(300)}")
             }
 
             return response
-
         } finally {
             connection.disconnect()
         }
     }
-
-    // TUTUP CHAT
 
     fun dismiss() {
         chatView?.let {
