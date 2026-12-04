@@ -144,6 +144,9 @@
                     type: "unsupported",
                     note: "Pertanyaan berbentuk grid belum didukung"
                 };
+                registry.set(id, {
+                    type: "unsupported"
+                });
 
             } else if (radios.length) {
                 const items = radios.map(node => ({
@@ -195,12 +198,16 @@
                     registry.set(id, {
                         type: "dropdown",
                         listbox
-                    });
+                    }); 
                 } else {
                     q = {
                         type: "unsupported",
                         note: "Pilihan dropdown tidak berhasil dibaca"
                     };
+
+                    registry.set(id, {
+                        type: "unsupported"
+                    });
                 }
 
             } else if (textEl) {
@@ -216,6 +223,9 @@
                     type: "unsupported",
                     note: "Tipe pertanyaan belum didukung"
                 };
+                registry.set(id, {
+                    type: "unsupported"
+                });
             }
 
             out.push({
@@ -294,17 +304,20 @@
             if (!a || a.id == null) continue;
 
             const q = registry.get(Number(a.id));
-
+            
             if (!q) {
-    failed++;
-    continue;
-}
+                failed++;
+                continue;
+            }
 
-if (a.answer == null || a.answer === "") {
-    failed++;
-    continue;
-}
+            if (q.type === "unsupported") {
+                continue;
+            }
 
+            if (a.answer == null || a.answer === "") {
+                failed++;
+                continue;
+            }
             try {
                 if (q.type === "text") {
                     setText(q.input, String(a.answer));
