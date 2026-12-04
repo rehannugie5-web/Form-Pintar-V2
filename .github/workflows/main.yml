@@ -18,13 +18,13 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Check Android Manifest XML 
-      run: |
-      sudo apt-get update
-      sudo apt-get install -y libxml2-utils
-      echo "Checking AndroidManifest.xml..."
-      xmllint --noout app/src/main/AndroidManifest.xml
-    
+      - name: Check Android Manifest XML
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxml2-utils
+          echo "Checking AndroidManifest.xml..."
+          xmllint --noout app/src/main/AndroidManifest.xml
+
       - name: Setup Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
         with:
