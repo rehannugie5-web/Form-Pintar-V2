@@ -2,18 +2,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    
-<uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    
+    <!-- Izin internet untuk API AI -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Izin floating window -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <application
         android:allowBackup="false"
         android:label="FormPintar"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
-        
+
         <service
-    android:name=".FloatingService"
-    android:exported="false" />
+            android:name=".FloatingService"
+            android:exported="false" />
 
         <activity
             android:name=".MainActivity"
@@ -30,8 +32,13 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="docs.google.com" android:pathPrefix="/forms" />
-                <data android:scheme="https" android:host="forms.gle" />
+                <data
+                    android:scheme="https"
+                    android:host="docs.google.com"
+                    android:pathPrefix="/forms" />
+                <data
+                    android:scheme="https"
+                    android:host="forms.gle" />
             </intent-filter>
 
             <intent-filter>
@@ -39,6 +46,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+
         </activity>
     </application>
 </manifest>
