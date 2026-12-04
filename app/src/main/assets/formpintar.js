@@ -1,20 +1,42 @@
+
 (function () {
     const registry = new Map();
 
     const sleep = ms =>
         new Promise(resolve => setTimeout(resolve, ms));
 
-    const norm = s =>
-        (s || "").toLowerCase().replace(/\s+/g, " ").trim();
+    const norm = value =>
+        String(value || "")
+            .toLowerCase()
+            .replace(/\s+/g, " ")
+            .trim();
 
     const OTHER = "__other_option__";
 
-    function cleanTitle(t) {
-        return (t || "")
+    function cleanTitle(value) {
+        return String(value || "")
             .replace(/\s+/g, " ")
             .replace(/\s*(Wajib diisi|Required)\s*$/i, "")
             .replace(/\s*\*\s*$/, "")
             .trim();
+    }
+
+    function getLabel(node) {
+        if (!node) return "";
+
+        const parent = node.closest(
+            '[role="radio"], [role="checkbox"], [role="option"]'
+        ) || node;
+
+        const label =
+            parent.getAttribute("aria-label") ||
+            parent.getAttribute("data-value") ||
+            parent.getAttribute("data-answer-value") ||
+            parent.innerText ||
+            parent.textContent ||
+            "";
+
+        return String(label).replace(/\s+/g, " ").trim();
     }
 
     function scan() {
@@ -25,16 +47,13 @@
         document.querySelectorAll(
             'div[role="listitem"]'
         ).forEach(el => {
-
-            const heading = el.querySelector(
-                '[role="heading"]'
-            );
+            const heading = el.querySelector('[role="heading"]');
 
             if (!heading) return;
 
-            const question = cleanTitle(
-                heading.innerText
-            );
+            const question = cleanTitle(heading.innerText);
+
+            if (!question) return;
 
             const id = out.length;
 
@@ -46,41 +65,37 @@
                 ...el.querySelectorAll('[role="checkbox"]')
             ];
 
-            const listbox = el.querySelector(
-                '[role="listbox"]'
-            );
+            const listbox = el.querySelector('[role="listbox"]');
 
             const textEl = el.querySelector(
-                'input[type="text"], textarea'
+                'input[type="text"], input[type="email"], ' +
+                'input[type="number"], textarea'
             );
 
             const isGrid =
-                el.querySelectorAll('[role="radiogroup"]')
-                    .length > 1;
+                el.querySelectorAll('[role="radiogroup"]').length > 1 ||
+                el.querySelectorAll('[role="grid"]').length > 0;
 
             let q;
 
             if (isGrid) {
                 q = {
                     type: "unsupported",
-                    note: "Grid"
+                    note: "Pertanyaan berbentuk grid belum didukung"
                 };
 
             } else if (radios.length) {
-
-                const items = radios.map(r => ({
-                    node: r,
-                    label:
-                        r.getAttribute("data-value") ||
-                        r.getAttribute("aria-label") ||
-                        ""
-                })).filter(x =>
-                    x.label && x.label !== OTHER
+                const items = radios.map(node => ({
+                    node,
+                    label: getLabel(node)
+                })).filter(item =>
+                    item.label &&
+                    norm(item.label) !== norm(OTHER)
                 );
 
                 q = {
                     type: "radio",
-                    options: items.map(x => x.label)
+                    options: items.map(item => item.label)
                 };
 
                 registry.set(id, {
@@ -89,20 +104,17 @@
                 });
 
             } else if (checks.length) {
-
-                const items = checks.map(c => ({
-                    node: c,
-                    label:
-                        c.getAttribute("aria-label") ||
-                        c.getAttribute("data-answer-value") ||
-                        ""
-                })).filter(x =>
-                    x.label && x.label !== OTHER
+                const items = checks.map(node => ({
+                    node,
+                    label: getLabel(node)
+                })).filter(item =>
+                    item.label &&
+                    norm(item.label) !== norm(OTHER)
                 );
 
                 q = {
                     type: "checkbox",
-                    options: items.map(x => x.label)
+                    options: items.map(item => item.label)
                 };
 
                 registry.set(id, {
@@ -111,27 +123,18 @@
                 });
 
             } else if (listbox) {
-
-                const opts = [
-                    ...el.querySelectorAll('[role="option"]')
-                ].map(o =>
-                    o.getAttribute("data-value") || ""
-                ).filter(Boolean);
-
                 q = {
                     type: "dropdown",
-                    options: opts
+                    options: []
                 };
 
                 registry.set(id, {
                     type: "dropdown",
                     el,
-                    listbox,
-                    options: opts
+                    listbox
                 });
 
             } else if (textEl) {
-
                 q = { type: "text" };
 
                 registry.set(id, {
@@ -140,159 +143,189 @@
                 });
 
             } else {
-
                 q = {
                     type: "unsupported",
-                    note: "Tipe belum didukung"
+                    note: "Tipe pertanyaan belum didukung"
                 };
             }
 
-            out.push(
-                Object.assign({
-                    id,
-                    question
-                }, q)
-            );
+            out.push({
+                id,
+                question,
+                ...q
+            });
         });
 
         return out;
     }
 
     function press(node) {
-        ["mousedown", "mouseup", "click"].forEach(t => {
-            node.dispatchEvent(
-                new MouseEvent(t, {
-                    bubbles: true,
-                    cancelable: true,
-                    view: window
-                })
-            );
-        });
+        if (!node) return;
+
+        node.dispatchEvent(new MouseEvent("mousedown", {
+            bubbles: true,
+            cancelable: true,
+            view: window
+        }));
+
+        node.dispatchEvent(new MouseEvent("mouseup", {
+            bubbles: true,
+            cancelable: true,
+            view: window
+        }));
+
+        node.dispatchEvent(new MouseEvent("click", {
+            bubbles: true,
+            cancelable: true,
+            view: window
+        }));
     }
 
     function setText(input, value) {
+        if (!input) {
+            throw new Error("Kolom teks tidak ditemukan");
+        }
 
-        const proto =
-            input.tagName === "TEXTAREA"
-                ? HTMLTextAreaElement.prototype
-                : HTMLInputElement.prototype;
+        const proto = input.tagName === "TEXTAREA"
+            ? HTMLTextAreaElement.prototype
+            : HTMLInputElement.prototype;
 
-        Object.getOwnPropertyDescriptor(
+        const descriptor = Object.getOwnPropertyDescriptor(
             proto,
             "value"
-        ).set.call(input, value);
+        );
 
-        ["input", "change", "blur"].forEach(t => {
-            input.dispatchEvent(
-                new Event(t, { bubbles: true })
-            );
-        });
+        if (descriptor && descriptor.set) {
+            descriptor.set.call(input, value);
+        } else {
+            input.value = value;
+        }
+
+        input.dispatchEvent(new Event("input", {
+            bubbles: true
+        }));
+
+        input.dispatchEvent(new Event("change", {
+            bubbles: true
+        }));
+
+        input.dispatchEvent(new Event("blur", {
+            bubbles: true
+        }));
     }
 
-    function findMatch(list, target) {
+    function findMatch(items, target) {
+        const wanted = norm(target);
 
-        const t = norm(target);
+        if (!wanted) return null;
 
-        return list.find(x =>
-            norm(x.label) === t
-        ) || list.find(x =>
-            norm(x.label).includes(t) ||
-            t.includes(norm(x.label))
+        const exact = items.find(item =>
+            norm(item.label) === wanted
         );
+
+        if (exact) return exact;
+
+        const partial = items.filter(item => {
+            const label = norm(item.label);
+
+            return label &&
+                (label.includes(wanted) || wanted.includes(label));
+        });
+
+        // Hindari memilih jika ada beberapa opsi yang mirip.
+        return partial.length === 1 ? partial[0] : null;
     }
 
     async function fill(answers) {
-
         let done = 0;
         let failed = 0;
 
+        if (!Array.isArray(answers)) {
+            return { done: 0, failed: 1 };
+        }
+
         for (const a of answers) {
+            const q = registry.get(Number(a.id));
 
-            const q = registry.get(a.id);
-
-            if (!q || a.answer == null ||
-                a.answer === "") continue;
+            if (!q || a.answer == null || a.answer === "") {
+                continue;
+            }
 
             try {
-
                 if (q.type === "text") {
-
                     setText(q.input, String(a.answer));
 
                 } else if (q.type === "radio") {
-
-                    const m = findMatch(
+                    const match = findMatch(
                         q.items,
                         String(a.answer)
                     );
 
-                    if (!m) throw new Error("Pilihan tidak ditemukan");
+                    if (!match) {
+                        throw new Error("Pilihan radio tidak ditemukan");
+                    }
 
-                    if (m.node.getAttribute("aria-checked") !== "true") {
-                        press(m.node);
+                    if (
+                        match.node.getAttribute("aria-checked") !== "true"
+                    ) {
+                        press(match.node);
                     }
 
                 } else if (q.type === "checkbox") {
-
                     const wanted = (
                         Array.isArray(a.answer)
                             ? a.answer
                             : [a.answer]
                     ).map(String);
 
-                    const picked = new Set(
-                        wanted.map(w =>
-                            findMatch(q.items, w)
-                        ).filter(Boolean)
+                    const selected = wanted.map(value =>
+                        findMatch(q.items, value)
                     );
 
-                    if (!picked.size) {
-                        throw new Error("Pilihan tidak ditemukan");
+                    if (selected.some(item => !item)) {
+                        throw new Error("Pilihan checkbox tidak cocok");
                     }
 
-                    q.items.forEach(it => {
+                    const picked = new Set(selected);
 
+                    q.items.forEach(item => {
                         const checked =
-                            it.node.getAttribute("aria-checked") === "true";
+                            item.node.getAttribute("aria-checked") === "true";
 
-                        if (checked !== picked.has(it)) {
-                            press(it.node);
+                        if (checked !== picked.has(item)) {
+                            press(item.node);
                         }
                     });
 
                 } else if (q.type === "dropdown") {
+                    press(q.listbox);
 
-                    const target = findMatch(
-                        q.options.map(o => ({ label: o })),
+                    await sleep(400);
+
+                    const options = [
+                        ...document.querySelectorAll('[role="option"]')
+                    ].map(node => ({
+                        node,
+                        label: getLabel(node)
+                    })).filter(item => item.label);
+
+                    const match = findMatch(
+                        options,
                         String(a.answer)
                     );
 
-                    if (!target) {
-                        throw new Error("Pilihan tidak ditemukan");
+                    if (!match) {
+                        throw new Error("Pilihan dropdown tidak ditemukan");
                     }
 
-                    press(q.listbox);
-
-                    await sleep(300);
-
-                    const opt = [
-                        ...q.el.querySelectorAll('[role="option"]')
-                    ].find(o =>
-                        o.getAttribute("data-value") === target.label
-                    );
-
-                    if (!opt) {
-                        throw new Error("Dropdown tidak ditemukan");
-                    }
-
-                    press(opt);
+                    press(match.node);
 
                     await sleep(200);
                 }
 
                 done++;
 
-            } catch (e) {
+            } catch (error) {
                 failed++;
             }
         }
@@ -301,18 +334,29 @@
     }
 
     window.FormPintar = {
+        scan: function () {
+            return JSON.stringify(scan());
+        },
 
-        scan: () => JSON.stringify(scan()),
-
-        fill: answers => {
+        fill: function (answers) {
             fill(answers).then(result => {
-                AndroidBridge.onFilled(
-                    result.done,
-                    result.failed
-                );
+                if (
+                    window.AndroidBridge &&
+                    typeof AndroidBridge.onFilled === "function"
+                ) {
+                    AndroidBridge.onFilled(
+                        result.done,
+                        result.failed
+                    );
+                }
+            }).catch(() => {
+                if (
+                    window.AndroidBridge &&
+                    typeof AndroidBridge.onFilled === "function"
+                ) {
+                    AndroidBridge.onFilled(0, 1);
+                }
             });
         }
     };
-
 })();
-      
