@@ -3,7 +3,10 @@ package id.formpintar
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.WindowManager
 import android.widget.*
@@ -11,6 +14,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 import kotlin.concurrent.thread
 
 class FloatingChat(private val context: Context) {
@@ -18,6 +23,8 @@ class FloatingChat(private val context: Context) {
     private val wm = context.getSystemService(
         Context.WINDOW_SERVICE
     ) as WindowManager
+
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private var chatView: LinearLayout? = null
     private var messagesView: TextView? = null
@@ -34,12 +41,15 @@ class FloatingChat(private val context: Context) {
     private fun dp(value: Int): Int =
         (value * context.resources.displayMetrics.density).toInt()
 
+    // TAMPILAN CHAT
+
     fun show() {
         if (chatView != null) return
 
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(12), dp(12), dp(12))
+
             background = GradientDrawable().apply {
                 setColor(Color.WHITE)
                 cornerRadius = dp(18).toFloat()
@@ -60,13 +70,16 @@ class FloatingChat(private val context: Context) {
 
         val close = Button(context).apply {
             text = "X"
-            setOnClickListener { dismiss() }
+            setOnClickListener {
+                dismiss()
+            }
         }
 
         header.addView(
             title,
             LinearLayout.LayoutParams(0, dp(48), 1f)
         )
+
         header.addView(close)
 
         messagesView = TextView(context).apply {
@@ -87,7 +100,9 @@ class FloatingChat(private val context: Context) {
 
         sendButton = Button(context).apply {
             text = "Kirim"
-            setOnClickListener { sendMessage() }
+            setOnClickListener {
+                sendMessage()
+            }
         }
 
         root.addView(header)
@@ -107,12 +122,19 @@ class FloatingChat(private val context: Context) {
         val screenWidth =
             context.resources.displayMetrics.widthPixels
 
+        val overlayType =
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                WindowManager.LayoutParams.TYPE_PHONE
+            }
+
         val params = WindowManager.LayoutParams(
             minOf(dp(340), screenWidth - dp(24)),
             dp(440),
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            overlayType,
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-            android.graphics.PixelFormat.TRANSLUCENT
+            PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.CENTER
         }
@@ -125,13 +147,19 @@ class FloatingChat(private val context: Context) {
         messagesView?.append("\n\n$text")
     }
 
+    // KIRIM PESAN
+
     private fun sendMessage() {
-        val question = input?.text.toString().trim()
+        val question = input?.text
+            ?.toString()
+            ?.trim()
+            ?: ""
 
         if (question.isEmpty()) return
 
         val provider = prefs.getString(
-            "provider", "openai"
+            "provider",
+            "openai"
         ) ?: "openai"
 
         val keyName = when (provider) {
@@ -143,7 +171,9 @@ class FloatingChat(private val context: Context) {
         val key = prefs.getString(keyName, "") ?: ""
 
         if (key.isBlank()) {
-            addMessage("Masukkan API Key $provider melalui Atur AI.")
+            addMessage(
+                "Masukkan API Key $provider melalui Atur AI."
+            )
             return
         }
 
@@ -158,33 +188,51 @@ class FloatingChat(private val context: Context) {
 
         history.add("user" to question)
 
+        // Batasi riwayat percakapan.
+        while (history.size > 20) {
+            history.removeAt(0)
+        }
+
         thread {
             try {
                 val answer = when (provider) {
-                    "gemini" -> callGemini(key, model, ctx)
-                    "claude" -> callClaude(key, model, ctx)
-                    else -> callOpenAI(key, model, ctx)
+                    "gemini" ->
+                        callGemini(key, model, ctx)
+
+                    "claude" ->
+                        callClaude(key, model, ctx)
+
+                    else ->
+                        callOpenAI(key, model, ctx)
                 }
 
                 history.add("assistant" to answer)
 
-                context.mainExecutor.execute {
+                mainHandler.post {
                     addMessage("AI: $answer")
                     sendButton?.isEnabled = true
                 }
 
             } catch (e: Exception) {
-                history.removeLastOrNull()
 
-                context.mainExecutor.execute {
+                if (history.isNotEmpty()) {
+                    history.removeAt(history.lastIndex)
+                }
+
+                mainHandler.post {
                     addMessage(
-                        "Gagal: ${e.message ?: "Koneksi bermasalah"}"
+                        "Gagal: ${
+                            e.message ?: "Koneksi bermasalah"
+                        }"
                     )
+
                     sendButton?.isEnabled = true
                 }
             }
         }
     }
+
+    // PROMPT AI
 
     private fun makePrompt(ctx: String): String {
         val prompt = StringBuilder()
@@ -197,8 +245,8 @@ class FloatingChat(private val context: Context) {
 
         prompt.append(
             "Kamu adalah asisten AI Form Pintar. " +
-            "Jawab dengan jelas dan gunakan bahasa Indonesia " +
-            "kecuali pengguna meminta bahasa lain."
+                "Jawab dengan jelas dan gunakan bahasa Indonesia " +
+                "kecuali pengguna meminta bahasa lain."
         )
 
         return prompt.toString()
@@ -282,7 +330,10 @@ class FloatingChat(private val context: Context) {
                 JSONObject().put(
                     "parts",
                     JSONArray().put(
-                        JSONObject().put("text", makePrompt(ctx))
+                        JSONObject().put(
+                            "text",
+                            makePrompt(ctx)
+                        )
                     )
                 )
             )
@@ -296,10 +347,16 @@ class FloatingChat(private val context: Context) {
             "gemini-2.5-flash"
         }
 
+        val encodedKey = URLEncoder.encode(
+            key,
+            StandardCharsets.UTF_8.name()
+        )
+
         val response = request(
             "https://generativelanguage.googleapis.com/v1beta/models/" +
                 selectedModel +
-                ":generateContent?key=" + key,
+                ":generateContent?key=" +
+                encodedKey,
             "",
             body,
             ""
@@ -368,56 +425,73 @@ class FloatingChat(private val context: Context) {
         val connection =
             URL(url).openConnection() as HttpURLConnection
 
-        connection.requestMethod = "POST"
-        connection.connectTimeout = 20000
-        connection.readTimeout = 90000
-        connection.doOutput = true
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 20000
+            connection.readTimeout = 90000
+            connection.doOutput = true
 
-        connection.setRequestProperty(
-            "Content-Type", "application/json"
-        )
+            connection.setRequestProperty(
+                "Content-Type",
+                "application/json; charset=UTF-8"
+            )
 
-        when (authType) {
-            "Bearer" ->
-                connection.setRequestProperty(
-                    "Authorization", "Bearer $key"
-                )
+            when (authType) {
+                "Bearer" -> {
+                    connection.setRequestProperty(
+                        "Authorization",
+                        "Bearer $key"
+                    )
+                }
 
-            "Claude" -> {
-                connection.setRequestProperty(
-                    "x-api-key", key
-                )
-                connection.setRequestProperty(
-                    "anthropic-version", "2023-06-01"
+                "Claude" -> {
+                    connection.setRequestProperty(
+                        "x-api-key",
+                        key
+                    )
+
+                    connection.setRequestProperty(
+                        "anthropic-version",
+                        "2023-06-01"
+                    )
+                }
+            }
+
+            connection.outputStream.use {
+                it.write(
+                    body.toString().toByteArray(
+                        StandardCharsets.UTF_8
+                    )
                 )
             }
-        }
 
-        connection.outputStream.use {
-            it.write(body.toString().toByteArray())
-        }
+            val code = connection.responseCode
 
-        val code = connection.responseCode
-
-        val response = (
-            if (code in 200..299)
+            val stream = if (code in 200..299) {
                 connection.inputStream
-            else
+            } else {
                 connection.errorStream
-        ).bufferedReader().use {
-            it.readText()
+                    ?: throw Exception("API Error $code")
+            }
+
+            val response = stream
+                .bufferedReader(StandardCharsets.UTF_8)
+                .use { it.readText() }
+
+            if (code !in 200..299) {
+                throw Exception(
+                    "API Error $code: ${response.take(300)}"
+                )
+            }
+
+            return response
+
+        } finally {
+            connection.disconnect()
         }
-
-        connection.disconnect()
-
-        if (code !in 200..299) {
-            throw Exception(
-                "API Error $code: ${response.take(300)}"
-            )
-        }
-
-        return response
     }
+
+    // TUTUP CHAT
 
     fun dismiss() {
         chatView?.let {
